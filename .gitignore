@@ -1,0 +1,42 @@
+# Virtual environments
+.venv/
+.venv-*/
+venv/
+env/
+ENV/
+
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testing & coverage caches
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Runtime generated battle logs
+battle_event_log.txt
+*.log
+
+# Environment variables, secrets & credentials
+.env
+.env.*
+*.pem
+*.key
+*credentials*.json
+
+# macOS / Windows / Linux OS metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+# IDE & editor configurations
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
