@@ -31,7 +31,7 @@ from canopy_clash import (  # noqa: E402
 RANGES = {
     "TrashCan": ((8, 12), (6, 10)),
     "Coconut": ((10, 14), (4, 8)),
-    "Durian": ((12, 16), (2, 6)),
+    "Durian": ((11, 15), (2, 6)),
 }
 
 
@@ -70,7 +70,7 @@ def test_profession_attack_numbers() -> None:
         "Trash Can", 12, 15, 2,
     )
     assert (c.special_item, c.special_base, c.special_cost, c.special_cooldown_turns) == (
-        "Coconut", 10, 20, 1,
+        "Coconut", 12, 20, 1,
     )
     assert (d.special_item, d.special_base, d.special_cost, d.special_cooldown_turns) == (
         "Durian", 18, 30, 2,
@@ -192,17 +192,20 @@ def test_special_availability_cooldown_and_stamina() -> None:
     tank = create_monkey("T", "TrashCan")
     tank.stamina = 100
     assert tank.use_special() == "Trash Can"
-    assert tank.stamina == 85 and tank.special_cooldown == 2
+    assert tank.stamina == 85 and tank.special_cooldown == 3
     usable = []
-    for _ in range(3):
+    for _ in range(4):
         tank.begin_turn()
         usable.append(tank.can_use_special())
-    assert usable == [False, True, True]
+    assert usable == [False, False, True, True]  # 2 locked turns, then ready
 
     coco = create_monkey("C", "Coconut")
     coco.use_special()
-    coco.begin_turn()
-    assert coco.can_use_special() is True
+    usable = []
+    for _ in range(3):
+        coco.begin_turn()
+        usable.append(coco.can_use_special())
+    assert usable == [False, True, True]  # 1 locked turn, then ready
 
     coco.stamina = 19
     assert coco.can_use_special() is False

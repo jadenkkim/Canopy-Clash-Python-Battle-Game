@@ -24,11 +24,11 @@ All monkeys have 100 HP. ATK and DEF are random integers inside the profession's
 
 | | Trash Can Monkey (tank) | Coconut Monkey (climber) | Durian Monkey (bruiser) |
 |---|---|---|---|
-| ATK | 8–12 | 10–14 | 12–16 |
+| ATK | 8–12 | 10–14 | 11–15 |
 | DEF | 6–10 | 4–8 | 2–6 |
 | Passive | **Iron Skin**: unshielded hits × 0.8 (rounded, min 1) | **High Ground**: +1 damage at height bonus 2, +2 at 3; climbing costs no stamina | **Fury**: +1 ATK at the start of each own turn, max +5 |
 | Standard | Bottle Cap: +1 damage, 8 stamina | Coconut Shell: +2 damage, 10 stamina | Durian Branch: +0 damage, 12 stamina |
-| Special | Trash Can: base 12, 15 stamina | Coconut: base 10, 20 stamina | Durian: base 18, 30 stamina |
+| Special | Trash Can: base 12, 15 stamina | Coconut: base 12, 20 stamina | Durian: base 18, 30 stamina |
 | Cooldown | every 3rd turn | every 2nd turn | every 3rd turn |
 | Side effect | Stun: Standard only next turn | Slide: knocked to the bottom of the tree | Bleed: −2 HP for 3 turns |
 | Weakness | lowest ATK | no edge when low in the tree | lowest DEF, priciest Standard |
@@ -65,7 +65,7 @@ $$\text{Special} = \max\bigl(0,\ \text{round}((\text{Base} + \text{ATK} - \text{
 - **R**: random integer −5 … +10, rolled every attack
 - **H**: height bonus 0–3, plus the Coconut Monkey's High Ground (+1 / +2)
 - **B**: Standard bonus (+1 / +2 / +0)
-- **Base**: Special base damage (12 / 10 / 18)
+- **Base**: Special base damage (12 / 12 / 18)
 - **Acc**: accuracy 0–100 % (section 5)
 - **ATK** includes level-ups and Fury
 

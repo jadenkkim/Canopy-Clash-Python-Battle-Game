@@ -44,10 +44,10 @@ Every monkey starts at **Level 1**, **100 HP**, **0 EPX**, with random ATK/DEF i
 
 | | Trash Can Monkey | Coconut Monkey | Durian Monkey |
 | :--- | :---: | :---: | :---: |
-| **ATK / DEF** | `8–12` / `6–10` | `10–14` / `4–8` | `12–16` / `2–6` |
+| **ATK / DEF** | `8–12` / `6–10` | `10–14` / `4–8` | `11–15` / `2–6` |
 | **Passive** | Iron Skin: unshielded hits ×0.8 (min 1) | High Ground: +1 / +2 DMG at height 2 / 3, free climbing | Fury: +1 ATK each turn (max +5) |
 | **Standard `[1]`** | Bottle Cap: +1 DMG, 8 stamina | Coconut Shell: +2 DMG, 10 stamina | Durian Branch: +0 DMG, 12 stamina |
-| **Special `[2]`** | Trash Can: base 12, 15 stamina, every 3rd turn | Coconut: base 10, 20 stamina, every 2nd turn | Durian: base 18, 30 stamina, every 3rd turn |
+| **Special `[2]`** | Trash Can: base 12, 15 stamina, every 3rd turn | Coconut: base 12, 20 stamina, every 2nd turn | Durian: base 18, 30 stamina, every 3rd turn |
 | **Side effect** | Stun: Standard only next turn | Slide to the bottom of the tree | Bleed: −2 HP × 3 turns |
 
 ### Damage
@@ -215,7 +215,7 @@ python -m pytest tests/test_gui.py -v
 ```
 
 ### Verified Test Results
-- **Headless Automated Pytest Suite**: **`47 passed, 0 failed, 0 skipped`** across 7 test modules (`test_monkey_unit.py`, `test_combat.py`, `test_team.py`, `test_projectile.py`, `test_ai.py`, `test_game_state.py`, `test_gui.py`).
+- **Headless Automated Pytest Suite**: **`50 passed, 0 failed, 0 skipped`** across 7 test modules (`test_monkey_unit.py`, `test_combat.py`, `test_team.py`, `test_projectile.py`, `test_ai.py`, `test_game_state.py`, `test_gui.py`).
 - **Headless match smoke runs**: dozens of complete 1v1 and 3v3 matches played through the real game loop at every difficulty with no errors or stuck states.
 - The screenshots in `docs/screenshots/` were rendered from real game states of the current build (headless, dummy video driver).
 - See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) for details, including the balance check on the real game code.

@@ -152,7 +152,7 @@ def test_ai_attack_selection_climbing_and_no_tree_jumping(
     proj = game_app.active_projectile
     assert proj is not None and proj.attack_kind == "Special"
     assert proj.attacker is ai[1] and proj.intended_target is players[1]
-    assert ai[1].special_cooldown == ai[1].special_cooldown_turns
+    assert ai[1].special_cooldown == ai[1].special_cooldown_turns + 1
 
     for u in ai:
         old_x, old_y = before[id(u)]

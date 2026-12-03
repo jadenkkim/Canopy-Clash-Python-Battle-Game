@@ -154,7 +154,7 @@ def test_special_cooldown_and_stamina_gate(game_app: CanopyClashGame) -> None:
     game_app.start_match()
     player = game_app.player_team.units[0]  # Trash Can Monkey, every 3rd turn
     assert game_app.player_fire_attack("Special") is True
-    assert player.special_cooldown == 2
+    assert player.special_cooldown == 3
     _fly_until_resolved(game_app)
     game_app.state = "PLAYER_TURN"
     assert game_app.player_fire_attack("Special") is False  # still cooling down
@@ -162,6 +162,37 @@ def test_special_cooldown_and_stamina_gate(game_app: CanopyClashGame) -> None:
     player.stamina = player.special_cost - 1
     assert game_app.player_fire_attack("Special") is False  # not enough stamina
     assert game_app.state == "PLAYER_TURN"
+
+
+@pytest.mark.parametrize(
+    "profession, locked_turns", [("TrashCan", 2), ("Coconut", 1), ("Durian", 2)]
+)
+def test_special_cooldown_through_real_turns(
+    game_app: CanopyClashGame,
+    monkeypatch: pytest.MonkeyPatch,
+    profession: str,
+    locked_turns: int,
+) -> None:
+    """After a Special, the next `locked_turns` own turns are locked; the one after is free."""
+    monkeypatch.setattr(canopy.game, "choose_ai_action", lambda *a, **k: "Standard")
+    game_app.setup_slots[0].profession = profession
+    game_app.start_match()
+    player = game_app.player_team.units[0]
+    assert game_app.player_fire_attack("Special") is True
+
+    usable = []
+    for _ in range(locked_turns + 1):
+        _fly_until_resolved(game_app)  # player's throw lands -> AI_THINK
+        game_app.update(1.0)  # AI throws a Standard
+        _fly_until_resolved(game_app)  # back to PLAYER_TURN, turn start ran
+        assert game_app.state == "PLAYER_TURN"
+        game_app.update(0.016)
+        usable.append(game_app.action_buttons["Special"].enabled)
+        assert usable[-1] == player.can_use_special()
+        if not usable[-1]:
+            assert game_app.player_fire_attack("Special") is False
+            assert game_app.player_fire_attack("Standard") is True
+    assert usable == [False] * locked_turns + [True]
 
 
 def test_bleed_at_turn_start_can_end_the_match(game_app: CanopyClashGame) -> None:

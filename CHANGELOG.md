@@ -5,7 +5,7 @@ All notable changes to **Canopy Clash: Tree-Climbing Monkey Battle** are documen
 ## [Unreleased]
 
 ### Changed — new rule set (see `docs/GAME_RULES.md`)
-- **Three professions replace Warrior/Tanker**: `TrashCanMonkey` (ATK 8–12, DEF 6–10, Iron Skin ×0.8), `CoconutMonkey` (ATK 10–14, DEF 4–8, High Ground +1/+2 and free climbing) and `DurianMonkey` (ATK 12–16, DEF 2–6, Fury +1 ATK per turn, max +5). They are subclasses of `MonkeyUnit`, which is now an abstract base class; `create_monkey()` builds the right one.
+- **Three professions replace Warrior/Tanker**: `TrashCanMonkey` (ATK 8–12, DEF 6–10, Iron Skin ×0.8), `CoconutMonkey` (ATK 10–14, DEF 4–8, High Ground +1/+2 and free climbing) and `DurianMonkey` (ATK 11–15, DEF 2–6, Fury +1 ATK per turn, max +5). They are subclasses of `MonkeyUnit`, which is now an abstract base class; `create_monkey()` builds the right one.
 - **Three actions per turn replace the four attack types**: `[1]` Standard (auto-aimed, always hits: Bottle Cap / Coconut Shell / Durian Branch), `[2]` Special (the profession's own throwable, manually aimed, with cooldown and a side effect) and `[3]` Defend. `Space`/`Enter` repeats the last attack type.
 - **Side effects**: Trash Can stun (Standard only next turn), Coconut slide (to the bottom of the tree), Durian bleed (−2 HP for 3 turns, can eliminate), shown as icons above each monkey.
 - **Stamina** (0–100): player monkeys start at 70, AI monkeys at 100; +15 per own turn (not the first), +15 more on Defend; Standard, Special and climbing up cost stamina.
@@ -18,7 +18,13 @@ All notable changes to **Canopy Clash: Tree-Climbing Monkey Battle** are documen
 - **AI**: weighted random Standard / Special / Defend choice by HP (60/25/15, below 50 % HP 40/15/45), climbs in its own tree instead of jumping between trees, and gets the same stamina spread as the player on top of its difficulty aim error.
 - **Angle and power** change by ±1 per press (`Shift` for ±5); the match starts at 45° / 67 %.
 - **End screen** shows per-side match statistics: total damage, Special hit rate (direct / graze / miss), biggest hit and critical hits.
-- Tests rewritten for the new rules (`47 passed`); README, `docs/GAME_RULES.md`, `docs/ARCHITECTURE.md`, `docs/TEST_REPORT.md` and all screenshots updated.
+- Tests rewritten for the new rules (`50 passed`); README, `docs/GAME_RULES.md`, `docs/ARCHITECTURE.md`, `docs/TEST_REPORT.md` and all screenshots updated.
+
+### Fixed
+- **Special cooldown was one turn short**: Trash Can / Durian could throw every 2nd turn and Coconut every turn. It now locks 2 / 1 / 2 own turns as the rules say. A new test plays the cooldown through real player and AI turns; balance was re-run (see `docs/TEST_REPORT.md`).
+
+### Balance
+- With the corrected cooldown the Durian Monkey won 58–69 % of its matchups. Tuned after simulating eleven candidates on the real game code: **Durian ATK 12–16 → 11–15** and **Coconut Special base 10 → 12**. All matchups are now 44–58 % across Easy / Medium / Hard and both play styles.
 
 ### Changed — code structure
 - Split the 3,100-line `canopy_clash.py` into the `canopy/` package (`config`, `services`, `rules`, `units`, `ui`, `physics`, `ai`, `renderer`, `input_handler`, `game`). Code was moved verbatim with no gameplay changes; drawing and input handling became `RenderMixin` and `InputMixin`, which `CanopyClashGame` inherits.

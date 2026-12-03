@@ -106,7 +106,7 @@ PROFESSION_LABELS: dict[str, str] = {
 PROFESSION_RANGES: dict[str, dict[str, Tuple[int, int]]] = {
     "TrashCan": {"atk": (8, 12), "def": (6, 10)},
     "Coconut": {"atk": (10, 14), "def": (4, 8)},
-    "Durian": {"atk": (12, 16), "def": (2, 6)},
+    "Durian": {"atk": (11, 15), "def": (2, 6)},  # was 12-16, tuned 2026-12-02
 }
 
 PROFESSION_PASSIVE_NOTES: dict[str, str] = {
@@ -132,7 +132,7 @@ STANDARD_ATTACKS: dict[str, dict[str, object]] = {
 # stamina cost, cooldown (own turns locked after use) and side effect.
 SPECIAL_ATTACKS: dict[str, dict[str, object]] = {
     "TrashCan": {"item": "Trash Can", "base": 12, "stamina": 15, "cooldown": 2, "effect": "Stun"},
-    "Coconut": {"item": "Coconut", "base": 10, "stamina": 20, "cooldown": 1, "effect": "Slide"},
+    "Coconut": {"item": "Coconut", "base": 12, "stamina": 20, "cooldown": 1, "effect": "Slide"},  # base was 10
     "Durian": {"item": "Durian", "base": 18, "stamina": 30, "cooldown": 2, "effect": "Bleed"},
 }
 

@@ -57,10 +57,10 @@ def test_standard_attack_formula_with_profession_bonus() -> None:
 
 def test_special_attack_formula_base_accuracy_and_miss() -> None:
     """Special = max(0, round((Base + ATK - DEF + R + H) x Acc)); a miss deals 0."""
-    assert THROWABLE_BASE_DAMAGE == {"Trash Can": 12, "Coconut": 10, "Durian": 18}
+    assert THROWABLE_BASE_DAMAGE == {"Trash Can": 12, "Coconut": 12, "Durian": 18}
 
     target = create_monkey("T", "TrashCan", tree_y=TREE_MAX_Y, atk=10, defense=10)
-    for prof, base in (("TrashCan", 12), ("Coconut", 10), ("Durian", 18)):
+    for prof, base in (("TrashCan", 12), ("Coconut", 12), ("Durian", 18)):
         attacker = create_monkey("A", prof, tree_y=TREE_MAX_Y, atk=10, defense=10)
         full = calculate_raw_damage(attacker, target, "Special", 1.0, rng=random.Random(3))
         assert full == max(0, base + _roll(3))

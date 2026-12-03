@@ -87,7 +87,9 @@ class MonkeyUnit:
 
         self.stamina: int = MAX_STAMINA
         self.fury: int = 0  # Durian passive ATK bonus (0..5)
-        self.special_cooldown: int = 0  # own turns left before the Special is ready
+        # Own turn starts until the Special is ready again; each turn start subtracts 1
+        # and the Special can be thrown once it reaches 0.
+        self.special_cooldown: int = 0
         self.shield_active: bool = False
 
         # Status effects
@@ -135,6 +137,7 @@ class MonkeyUnit:
 
     @property
     def special_cooldown_turns(self) -> int:
+        """Own turns the Special stays locked after a throw (2 = every 3rd turn)."""
         return int(SPECIAL_ATTACKS[self.PROFESSION]["cooldown"])  # type: ignore[call-overload]
 
     @property
@@ -258,7 +261,9 @@ class MonkeyUnit:
         if not self.can_use_special():
             raise RuntimeError(f"{self.name} cannot use {self.special_item} right now.")
         self.spend_stamina(self.special_cost)
-        self.special_cooldown = self.special_cooldown_turns
+        # +1 because the very next turn start already subtracts one: with 2 locked
+        # turns the value goes 3 -> 2 (locked) -> 1 (locked) -> 0 (ready).
+        self.special_cooldown = self.special_cooldown_turns + 1
         return self.special_item
 
     def take_damage(self, raw_damage: int) -> int:
