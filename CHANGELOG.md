@@ -2,6 +2,13 @@
 
 All notable changes to **Canopy Clash: Tree-Climbing Monkey Battle** are documented in this file.
 
+## [Unreleased]
+
+### Changed
+- Split the 3,100-line `canopy_clash.py` into the `canopy/` package (`config`, `services`, `rules`, `units`, `ui`, `physics`, `ai`, `renderer`, `input_handler`, `game`). Code was moved verbatim with no gameplay changes; drawing and input handling became `RenderMixin` and `InputMixin`, which `CanopyClashGame` inherits.
+- `canopy_clash.py` is now the entry point plus backward-compatible re-exports; `python canopy_clash.py` and `from canopy_clash import ...` work as before.
+- CI compiles the whole package (`compileall`) instead of only `canopy_clash.py`.
+
 ## [1.0.0] - 2026-11-30
 
 ### Added

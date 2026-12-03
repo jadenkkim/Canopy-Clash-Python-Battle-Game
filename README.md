@@ -134,7 +134,24 @@ python canopy_clash.py
 
 ## Software Architecture & OOP Design
 
-The codebase is organized as a cohesive single-file engine (`canopy_clash.py`) backed by modular documentation (`docs/`) and unit tests (`tests/`).
+The game code lives in the `canopy/` package, one module per responsibility. `canopy_clash.py` stays the entry point (`python canopy_clash.py`) and re-exports every public name, so `from canopy_clash import ...` keeps working. Documentation is in `docs/` and unit tests in `tests/`.
+
+```
+canopy_clash.py          entry point + backward-compatible re-exports
+canopy/
+├── config.py            constants, tuning values, difficulty profiles, colours
+├── services.py          EventLogger, SoundManager
+├── rules.py             damage / EXP / profession stat formulas
+├── units.py             MonkeyUnit, Team
+├── ui.py                FloatingText, UIButton, SetupSlot
+├── physics.py           solve_ballistic_aim, Projectile
+├── ai.py                enemy AI climb & shot decisions
+├── renderer.py          RenderMixin: every draw / _draw_* method
+├── input_handler.py     InputMixin: keyboard & mouse handlers
+└── game.py              CanopyClashGame state machine (inherits both mixins)
+```
+
+Lower modules never import higher ones (`config` → `services`/`rules` → `units` → `physics` → `ai` → `game`), which keeps the package free of circular imports.
 
 ```mermaid
 flowchart TD

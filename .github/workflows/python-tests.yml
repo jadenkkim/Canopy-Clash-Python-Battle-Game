@@ -37,7 +37,7 @@ jobs:
           python -m pip install -r requirements-dev.txt
 
       - name: Verify syntax compilation
-        run: python -m py_compile canopy_clash.py
+        run: python -m compileall -q canopy canopy_clash.py
 
       - name: Run full headless pytest suite
         run: python -m pytest -v

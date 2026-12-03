@@ -1,6 +1,25 @@
 # Software Architecture
 
-`canopy_clash.py` is architected as a clean, self-contained, object-oriented Python module with strict separation between **domain combat logic**, **physics simulation**, **procedural audio/logging services**, and **Pygame state-machine presentation**.
+The game is an object-oriented Python package (`canopy/`) with strict separation between **domain combat logic**, **physics simulation**, **procedural audio/logging services**, and **Pygame state-machine presentation**. `canopy_clash.py` is the entry point and re-exports every public name for backward compatibility.
+
+## 0. Module Layout
+
+| Module | Contents | Imports from |
+|---|---|---|
+| `canopy/config.py` | Window layout, gameplay tuning constants, difficulty profiles, colour palette | — |
+| `canopy/services.py` | `EventLogger`, `SoundManager` | config |
+| `canopy/rules.py` | `generate_ai_name`, `roll_profession_stats`, `compute_aim_accuracy`, `calculate_raw_damage`, `calculate_target_exp` | config |
+| `canopy/units.py` | `MonkeyUnit`, `Team` | config, rules, services |
+| `canopy/ui.py` | `FloatingText`, `UIButton`, `SetupSlot` | config |
+| `canopy/physics.py` | `solve_ballistic_aim`, `Projectile` | config, units |
+| `canopy/ai.py` | `compute_smart_climb_direction`, `compute_ai_shot_parameters` | config, units, physics |
+| `canopy/renderer.py` | `RenderMixin` — `draw()` and every `_draw_*()` method | config, units, ui, physics |
+| `canopy/input_handler.py` | `InputMixin` — `handle_event()` and every `_handle_*()` method | config |
+| `canopy/game.py` | `CanopyClashGame(RenderMixin, InputMixin)` — setup, turns, combat resolution, `update()`, `run()` | all of the above |
+
+Rule: a module may only import modules listed above it. `rules.py` refers to `MonkeyUnit` in type hints only, so it imports it under `TYPE_CHECKING` to avoid a circular import with `units.py`.
+
+The two mixins exist to keep `CanopyClashGame` readable: their methods still use `self` exactly as before, but drawing and input code live in their own files.
 
 ---
 
