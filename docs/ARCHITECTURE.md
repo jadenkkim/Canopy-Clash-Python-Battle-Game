@@ -6,24 +6,97 @@ The game is an object-oriented Python package (`canopy/`) with strict separation
 
 | Module | Contents | Imports from |
 |---|---|---|
-| `canopy/config.py` | Window layout, gameplay tuning constants, difficulty profiles, colour palette | — |
+| `canopy/config.py` | Window layout and every rule number: professions, Standard/Special tables, stamina, spread, crit, shield, AI weights, difficulty profiles, colours | — |
 | `canopy/services.py` | `EventLogger`, `SoundManager` | config |
-| `canopy/rules.py` | `generate_ai_name`, `roll_profession_stats`, `compute_aim_accuracy`, `calculate_raw_damage`, `calculate_target_exp` | config |
-| `canopy/units.py` | `MonkeyUnit`, `Team` | config, rules, services |
-| `canopy/ui.py` | `FloatingText`, `UIButton`, `SetupSlot` | config |
-| `canopy/physics.py` | `solve_ballistic_aim`, `Projectile` | config, units |
-| `canopy/ai.py` | `compute_smart_climb_direction`, `compute_ai_shot_parameters` | config, units, physics |
-| `canopy/renderer.py` | `RenderMixin` — `draw()` and every `_draw_*()` method | config, units, ui, physics |
-| `canopy/input_handler.py` | `InputMixin` — `handle_event()` and every `_handle_*()` method | config |
-| `canopy/game.py` | `CanopyClashGame(RenderMixin, InputMixin)` — setup, turns, combat resolution, `update()`, `run()` | all of the above |
+| `canopy/rules.py` | Pure formulas: `roll_profession_stats`, `compute_aim_accuracy`, `stamina_spread`, `apply_stamina_spread`, `calculate_raw_damage`, `apply_low_hp_crit`, `calculate_target_epx`, `round_half_up`, `generate_ai_name` | config |
+| `canopy/units.py` | `MonkeyUnit` base class, `TrashCanMonkey` / `CoconutMonkey` / `DurianMonkey`, `create_monkey()` factory, `Team` | config, rules, services |
+| `canopy/ui.py` | `FloatingText`, `UIButton`, `SetupSlot`, setup-card layout helpers | config |
+| `canopy/physics.py` | `launch_velocity`, `solve_ballistic_aim`, `Projectile` (flight, hit detection, preview arc, drawing) | config, units |
+| `canopy/ai.py` | `choose_ai_action`, `select_ai_attacker` / `select_ai_target` / `select_shield_unit`, `compute_smart_climb_direction`, `compute_ai_shot_parameters` | config, units, physics |
+| `canopy/renderer.py` | `RenderMixin` — `draw()` and every `_draw_*()` method | config, rules, ui, units, physics |
+| `canopy/input_handler.py` | `InputMixin` — `handle_event()` and every `_handle_*()` method | config, ui |
+| `canopy/game.py` | `CanopyClashGame(RenderMixin, InputMixin)` — setup, turn flow, actions, combat resolution, match stats, `update()`, `run()` | all of the above |
 
 Rule: a module may only import modules listed above it. `rules.py` refers to `MonkeyUnit` in type hints only, so it imports it under `TYPE_CHECKING` to avoid a circular import with `units.py`.
 
-The two mixins exist to keep `CanopyClashGame` readable: their methods still use `self` exactly as before, but drawing and input code live in their own files.
+The two mixins exist to keep `CanopyClashGame` readable: their methods use `self` like any other method, but drawing and input code live in their own files.
 
 ---
 
-## 1. High-Level Component Diagram
+## 1. Inheritance: the Monkey classes
+
+The assignment's OOD requirement (a base character class with specialised subclasses) maps onto `MonkeyUnit` and its three professions. The base class owns everything shared (HP, ATK/DEF, EPX/Level, stamina, cooldown, shield, status effects, climbing, `take_damage`, `begin_turn`, `gain_epx`). Each subclass sets its `PROFESSION` (which selects its numbers in `config.py`) and overrides only the hooks that make it different:
+
+| Hook (base default) | `TrashCanMonkey` | `CoconutMonkey` | `DurianMonkey` |
+|---|---|---|---|
+| `modify_incoming_damage(d)` (unchanged) | Iron Skin: `max(1, round(d × 0.8))` | — | — |
+| `passive_height_bonus()` (0) | — | High Ground: +1 at height 2, +2 at height 3 | — |
+| `climb_cost(direction)` (5 up, 0 down) | — | always 0 | — |
+| `turn_start_passive()` (0) | — | — | Fury: +1 ATK, max +5 |
+| `special_attack(target)` (abstract) | Stun | Slide to the bottom | Bleed 2 HP × 3 turns |
+
+`MonkeyUnit` itself cannot be instantiated (it raises `TypeError`); use `create_monkey(name, profession, ...)` or a subclass.
+
+```mermaid
+classDiagram
+    class MonkeyUnit {
+        +str PROFESSION
+        +int hp, atk, defense, epx, level
+        +int stamina, fury, special_cooldown
+        +bool shield_active, stunned
+        +int stun_turns, bleed_turns
+        +effective_atk() int
+        +height_bonus() int
+        +attack_height_bonus() int
+        +can_use_special() bool
+        +can_defend() bool
+        +can_climb(direction) bool
+        +use_standard() str
+        +use_special() str
+        +take_damage(raw) int
+        +begin_turn(first_turn, logger) dict
+        +end_turn() None
+        +gain_epx(amount, logger, sound) int
+        +modify_incoming_damage(d) int
+        +passive_height_bonus() int
+        +climb_cost(direction) int
+        +turn_start_passive(logger) int
+        +special_attack(target) str
+    }
+    class TrashCanMonkey {
+        +modify_incoming_damage(d) int
+        +special_attack(target) str
+    }
+    class CoconutMonkey {
+        +passive_height_bonus() int
+        +climb_cost(direction) int
+        +special_attack(target) str
+    }
+    class DurianMonkey {
+        +turn_start_passive(logger) int
+        +special_attack(target) str
+    }
+    class Team {
+        +List~MonkeyUnit~ units
+        +int shields_remaining
+        +int climb_steps_used
+        +int turns_taken
+        +climbs_left() int
+        +try_climb(unit, direction) bool
+        +activate_shield(unit, logger, sound) bool
+        +begin_turn(logger) List
+        +end_turn() None
+        +remove_defeated(logger) List
+    }
+    MonkeyUnit <|-- TrashCanMonkey
+    MonkeyUnit <|-- CoconutMonkey
+    MonkeyUnit <|-- DurianMonkey
+    Team *-- MonkeyUnit : 1..3
+```
+
+---
+
+## 2. Component Diagram
 
 ```mermaid
 classDiagram
@@ -34,152 +107,90 @@ classDiagram
         +Team player_team
         +Team ai_team
         +Projectile active_projectile
-        +List~FloatingText~ floating_texts
-        +SoundManager sound
-        +EventLogger logger
+        +dict match_stats
         +start_match() None
-        +player_fire_attack(attack_type) None
-        +player_use_shield() None
-        +relocate_ai_units(ai_team, rng) List
+        +player_climb(direction) bool
+        +player_fire_attack(attack_kind) bool
+        +player_use_shield() bool
         +execute_ai_decision(ai_team, player_team) str
         +handle_event(event) bool
         +update(dt) None
         +draw() None
         +run(max_frames) None
     }
-
-    class Team {
-        +str name
-        +bool is_player
-        +List~MonkeyUnit~ units
-        +int shields_remaining
-        +living_units() List~MonkeyUnit~
-        +has_living_units() bool
-        +activate_shield(unit, logger, sound) bool
-        +expire_shields(logger) None
-        +remove_defeated(logger) List~MonkeyUnit~
-    }
-
-    class MonkeyUnit {
-        +str name
-        +str profession
-        +bool is_player
-        +int hp
-        +int atk
-        +int defense
-        +int exp
-        +int rank
-        +float tree_x
-        +float tree_y
-        +bool shield_active
-        +height_bonus() int
-        +climb(direction) bool
-        +role_turn_start_effect(logger) int
-        +role_attack_bonus(attack_type) int
-        +role_incoming_damage_modifier(raw_damage) int
-        +take_damage(raw_damage) int
-        +gain_exp(amount, logger, sound) int
-    }
-
     class Projectile {
-        +float x
-        +float y
-        +float vx
-        +float vy
-        +float spin_angle
         +str item_type
-        +bool active
+        +str attack_kind
         +update(dt, enemy_units) None
-        +sample_preview_points(...) List
+        +sample_preview_arc(...) List
         +draw(surface) None
     }
-
-    class EventLogger {
-        +str filepath
-        +List entries
-        +int scroll_offset
-        +log(message, category) str
-        +clear_sidebar() None
-    }
-
-    class SoundManager {
-        +bool muted
-        +bool available
-        +dict wav_bytes
-        +toggle_mute() bool
-        +play(name) None
-    }
-
-    class UIButton {
-        +Rect rect
-        +str label
-        +bool enabled
-        +bool selected
-        +contains(pos) bool
-        +draw(surface, font_main, font_sub, mouse_pos) None
-    }
-
-    class FloatingText {
-        +str text
-        +float x
-        +float y
-        +update(dt) None
-        +draw(surface, font) None
-    }
-
-    CanopyClashGame *-- Team : manages player & AI
+    CanopyClashGame *-- Team : player & AI
     CanopyClashGame o-- Projectile : active flight
     CanopyClashGame *-- EventLogger : logs events
-    CanopyClashGame *-- SoundManager : synthesizes audio
+    CanopyClashGame *-- SoundManager : audio
     CanopyClashGame *-- UIButton : HUD & Setup controls
     CanopyClashGame *-- FloatingText : combat popups
-    Team *-- MonkeyUnit : contains 1..3 units
-    Projectile --> MonkeyUnit : attacker & hit target
+    Projectile --> MonkeyUnit : attacker & target
 ```
 
 ---
 
-## 2. Turn State Machine
+## 3. Turn State Machine
 
 ```mermaid
 stateDiagram-v2
     [*] --> SETUP
     SETUP --> PLAYER_TURN : start_match()
-    PLAYER_TURN --> PROJECTILE : player_fire_attack()
+    PLAYER_TURN --> PROJECTILE : player_fire_attack("Standard" / "Special")
     PLAYER_TURN --> AI_THINK : player_use_shield()
-    PROJECTILE --> AI_THINK : Player shot resolved (both teams alive)
-    PROJECTILE --> PLAYER_TURN : AI shot resolved (both teams alive)
-    AI_THINK --> PROJECTILE : execute_ai_decision() == "attack"
-    AI_THINK --> PLAYER_TURN : execute_ai_decision() == "shield"
-    PROJECTILE --> GAME_OVER : Team has 0 living units
+    PROJECTILE --> AI_THINK : player throw resolved
+    PROJECTILE --> PLAYER_TURN : AI throw resolved
+    AI_THINK --> PROJECTILE : execute_ai_decision() == "attack" / "special"
+    AI_THINK --> PLAYER_TURN : execute_ai_decision() == "defend"
+    PROJECTILE --> GAME_OVER : a team has no living units
+    AI_THINK --> GAME_OVER : bleed at turn start
+    PLAYER_TURN --> GAME_OVER : bleed at turn start
     GAME_OVER --> PLAYER_TURN : Quick Rematch
     GAME_OVER --> SETUP : Setup Screen
-    PLAYER_TURN --> SETUP : Top-right Setup button
+    PLAYER_TURN --> SETUP : top-right Setup button
 ```
 
-### Input Safety & Lockout
-During `PROJECTILE`, `AI_THINK`, and `GAME_OVER`, `CanopyClashGame.update()` sets `enabled = False` on all player climb, aim, throwable, and shield `UIButton` instances, and keyboard combat handlers only execute inside `state == "PLAYER_TURN"`.
+Every handoff goes through `_begin_ai_turn()` / `_begin_player_turn()`, which end the previous team's turn (`Team.end_turn()` clears stun and slide markers) and run the next team's turn start (`_start_team_turn()` → `Team.begin_turn()`): shields expire → stamina +15 (not on a team's first turn) → cooldown −1 → bleed tick → fury → stun check. The victory check runs after the bleed tick and after every resolved throw.
+
+### Combat resolution (`_resolve_projectile_impact`)
+1. Pick the hit target: Standard always hits its intended target; a Special hits the directly struck enemy, or the closest one with graze accuracy, or misses.
+2. `calculate_raw_damage` → `apply_low_hp_crit` → `MonkeyUnit.take_damage` (shield halves and is consumed, otherwise the profession armor applies).
+3. Side effect (`attacker.special_attack(target)`) only for a Special with damage > 0 that was not shielded.
+4. EPX for both sides, eliminations, victory check, next turn.
+
+### Input safety & lockout
+`update()` → `_sync_buttons()` disables every climb, aim and action button outside `PLAYER_TURN`, and greys out actions the active monkey cannot use (cooldown, stamina, no shields, already shielded, stunned). Keyboard combat handlers only run in `PLAYER_TURN`, and every action method re-checks the rules itself.
 
 ---
 
-## 3. Physics & Ballistic Solver Design
+## 4. Physics & Ballistic Solver Design
 
-### Forward Kinematics (`Projectile`)
+### Forward kinematics (`Projectile`)
 Given launch speed $v = \frac{\text{power}}{100} \cdot V_{\max}$ and elevation angle $\theta \in [15^\circ, 75^\circ]$:
-- $v_x = \pm v \cos\theta$ (`+1` for player throwing right, `-1` for AI throwing left)
+- $v_x = \pm v \cos\theta$ (`+1` for the player throwing right, `-1` for the AI throwing left)
 - $v_y = -v \sin\theta$ (screen $y$-axis points downward)
-- Each frame (`dt`) is subdivided into `4` integration sub-steps (`sub_dt = dt / 4`) to prevent fast projectiles from tunneling past `DIRECT_HIT_RADIUS = 38 px`.
+- Each frame is split into `4` integration sub-steps so fast throws cannot tunnel past `DIRECT_HIT_RADIUS = 38 px`.
 
-### Analytical Ballistic Solver (`solve_ballistic_aim`)
-For horizontal separation $\Delta x = |x_t - x_0|$ and vertical offset $\Delta y = y_t - y_0$, the required launch speed $v$ for candidate angle $\theta$ is solved in closed form:
+### Stamina spread
+A Special's angle and power are deviated at release, uniformly within ±(2 + 10 × (1 − S/100))° and ±(2 + 12 × (1 − S/100))%, where S is the stamina left after paying for the throw. The preview (`sample_preview_arc`) draws the aimed arc up to the apex + 0.2 s plus the two extreme arcs.
+
+### Analytical ballistic solver (`solve_ballistic_aim`)
+For horizontal separation $\Delta x = |x_t - x_0|$ and vertical offset $\Delta y = y_t - y_0$, the launch speed for a candidate angle $\theta$ is:
 
 $$v = \sqrt{\frac{g \, \Delta x^2}{2 \cos^2\theta \, (\Delta y + \Delta x \tan\theta)}}$$
 
-Candidate angles across $[25^\circ, 75^\circ]$ are evaluated to select a trajectory whose required power percentage $\frac{v}{V_{\max}} \times 100$ lies cleanly within `[35%, 100%]`.
+Candidate angles across $[25^\circ, 75^\circ]$ are evaluated to find one whose power lies within `[35%, 100%]`. Standard attacks use it to auto-aim; the AI uses it for the perfect Special aim before adding its difficulty error.
 
 ---
 
-## 4. Headless Testability
+## 5. Headless Testability
 
-- `CanopyClashGame(headless=True, log_path=...)` initializes Pygame with `pygame.HIDDEN`, mutes audio playback by default, and routes all `EventLogger` disk writes to temporary test directories.
-- `SoundManager` synthesizes all 7 retro 16-bit mono PCM `.wav` buffers in memory (`io.BytesIO`) prior to mixer initialization and gracefully degrades (`self.available = False`) when `SDL_AUDIODRIVER=dummy` or audio hardware is absent.
+- `CanopyClashGame(headless=True, log_path=...)` initialises Pygame with `pygame.HIDDEN`, mutes audio playback, and routes `EventLogger` disk writes to temporary test directories.
+- Rule code (`rules.py`, `units.py`, `ai.py`) takes optional `rng` arguments, so tests can make random rolls deterministic.
+- `SoundManager` synthesises its 7 retro 16-bit PCM `.wav` buffers in memory and degrades gracefully (`available = False`) when `SDL_AUDIODRIVER=dummy` or audio hardware is absent.

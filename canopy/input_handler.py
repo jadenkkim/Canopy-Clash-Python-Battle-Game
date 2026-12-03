@@ -18,6 +18,7 @@ from canopy.config import (
     MIN_ANGLE,
     MIN_POWER,
 )
+from canopy.ui import setup_card_rects
 
 
 class InputMixin:
@@ -143,29 +144,16 @@ class InputMixin:
             return
 
         count = 1 if self.mode == "1v1" else 3
-        card_w = 268
-        gap = 22
-        total_w = count * card_w + (count - 1) * gap
-        start_x = (ARENA_WIDTH - total_w) // 2
-
         for i in range(count):
-            cx = start_x + i * (card_w + gap)
-            name_rect = pygame.Rect(cx + 18, 355, card_w - 36, 36)
-            war_rect = pygame.Rect(cx + 18, 425, (card_w - 44) // 2, 42)
-            tank_rect = pygame.Rect(
-                cx + 26 + (card_w - 44) // 2, 425, (card_w - 44) // 2, 42
-            )
+            name_rect, prof_rects = setup_card_rects(i, count, ARENA_WIDTH)
             if name_rect.collidepoint(pos):
                 self.active_name_slot = i
                 return
-            if war_rect.collidepoint(pos):
-                self.setup_slots[i].profession = "Warrior"
-                self.active_name_slot = None
-                return
-            if tank_rect.collidepoint(pos):
-                self.setup_slots[i].profession = "Tanker"
-                self.active_name_slot = None
-                return
+            for prof, rect in prof_rects.items():
+                if rect.collidepoint(pos):
+                    self.setup_slots[i].profession = prof
+                    self.active_name_slot = None
+                    return
 
         self.active_name_slot = None
 
@@ -173,15 +161,12 @@ class InputMixin:
         unit = self.active_player_unit()
         if unit is None:
             return
-        mods = pygame.key.get_mods()
-        step = 5 if (mods & pygame.KMOD_SHIFT) else 2
+        step = self._aim_step()
 
         if event.key in (pygame.K_w, pygame.K_UP):
-            if unit.climb(-1):
-                self.sound.play("climb")
+            self.player_climb(-1)
         elif event.key in (pygame.K_s, pygame.K_DOWN):
-            if unit.climb(1):
-                self.sound.play("climb")
+            self.player_climb(1)
         elif event.key == pygame.K_q:
             self.aim_angle = max(MIN_ANGLE, self.aim_angle - step)
         elif event.key == pygame.K_e:
@@ -203,15 +188,16 @@ class InputMixin:
         elif event.key == pygame.K_1:
             self.player_fire_attack("Standard")
         elif event.key == pygame.K_2:
-            self.player_fire_attack("Trash Can")
+            self.player_fire_attack("Special")
         elif event.key == pygame.K_3:
-            self.player_fire_attack("Coconut")
-        elif event.key == pygame.K_4:
-            self.player_fire_attack("Durian")
-        elif event.key == pygame.K_5:
             self.player_use_shield()
         elif event.key in (pygame.K_SPACE, pygame.K_RETURN):
-            self.player_fire_attack(self.last_weapon)
+            self.player_fire_attack(self.last_action)
+
+    @staticmethod
+    def _aim_step() -> int:
+        """Angle/power step: 1, or 5 while Shift is held."""
+        return 5 if (pygame.key.get_mods() & pygame.KMOD_SHIFT) else 1
 
     def _handle_player_turn_click(self, pos: Tuple[int, int]) -> None:
         unit = self.active_player_unit()
@@ -229,15 +215,12 @@ class InputMixin:
                     self.selected_target_idx = idx
                     return
 
-        mods = pygame.key.get_mods()
-        step = 5 if (mods & pygame.KMOD_SHIFT) else 2
+        step = self._aim_step()
 
         if self.btn_climb_up.contains(pos):
-            if unit.climb(-1):
-                self.sound.play("climb")
+            self.player_climb(-1)
         elif self.btn_climb_down.contains(pos):
-            if unit.climb(1):
-                self.sound.play("climb")
+            self.player_climb(1)
         elif self.btn_next_ally.contains(pos) and len(self.player_team.units) > 1:
             self.selected_player_idx = (self.selected_player_idx + 1) % len(
                 self.player_team.units
@@ -254,10 +237,9 @@ class InputMixin:
             self.aim_power = max(MIN_POWER, self.aim_power - step)
         elif self.btn_power_inc.contains(pos):
             self.aim_power = min(MAX_POWER, self.aim_power + step)
-        elif self.btn_shield.contains(pos):
+        elif self.action_buttons["Defend"].contains(pos):
             self.player_use_shield()
-        else:
-            for atk_name, btn in self.attack_buttons.items():
-                if btn.contains(pos):
-                    self.player_fire_attack(atk_name)
-                    return
+        elif self.action_buttons["Standard"].contains(pos):
+            self.player_fire_attack("Standard")
+        elif self.action_buttons["Special"].contains(pos):
+            self.player_fire_attack("Special")

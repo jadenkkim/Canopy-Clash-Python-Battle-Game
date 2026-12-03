@@ -2,80 +2,80 @@
 
 ![Python Headless Tests](https://github.com/leonardoTT-debug/Canopy-Clash-Python-Battle-Game/actions/workflows/python-tests.yml/badge.svg)
 
-**Canopy Clash: Tree-Climbing Monkey Battle** is a standalone 2D turn-based tactical artillery and RPG battle game built in Python with Pygame. Originally developed as an extended **CS5001 Turn-Based Battle Game** project, it combines classic RPG combatant attributes, distinct **Warrior** and **Tanker** role passives, and multi-rank experience progression with vertical rainforest tree-climbing, real-time parabolic trajectory aiming, procedurally synthesized retro audio, and rule-based tactical AI opponents.
+**Canopy Clash: Tree-Climbing Monkey Battle** is a standalone 2D turn-based artillery and RPG battle game built in Python with Pygame for the **CS5001 Turn-Based Battle Game** project. Three monkey professions — **Trash Can**, **Coconut** and **Durian Monkey** — each bring their own Standard attack, aimed Special throwable with a side effect (stun, slide, bleed) and passive. Stamina, tree height and your aim decide the fight, with EPX/Level progression, procedurally synthesized retro audio, and rule-based AI opponents.
 
 ---
 
 ## Gameplay Screenshots
 
-| Main Setup Screen (`3v3` & Custom Squad) | 1v1 Duel Battle (Spiky Durian Mid-Flight) |
+| Setup Screen (`3v3`, three professions) | 1v1 Duel (Durian Special mid-flight) |
 | :---: | :---: |
 | ![Main Setup Screen](docs/screenshots/01_setup_screen.png) | ![1v1 Battle](docs/screenshots/02_1v1_battle.png) |
-| **3v3 Squad Battle (Dynamic AI Tree Relocation)** | **Parabolic Trajectory Aim Preview** |
+| **3v3 Squad Battle (status icons: bleed, stun)** | **Aim Preview with Stamina Spread Lines** |
 | ![3v3 Squad Battle](docs/screenshots/03_3v3_squad_battle.png) | ![Projectile Trajectory Preview](docs/screenshots/04_trajectory_preview.png) |
-| **Canopy Shield Activation** | **Victory Screen & Match Summary** |
+| **Defend: Canopy Shield halves the next hit** | **Victory Screen & Match Statistics** |
 | ![Canopy Shield Activation](docs/screenshots/05_canopy_shield.png) | ![Victory Screen](docs/screenshots/06_victory_screen.png) |
 
 ---
 
 ## Key Features
 
-- **Dual Battle Modes**: Play classic **1v1 Duel Mode** or tactical **3v3 Squad Mode** across staggered rainforest trees.
-- **Custom Squad Builder**: Edit monkey names (up to 12 characters), choose **Warrior** or **Tanker** professions with live character previews, and switch AI difficulty on the fly.
-- **Vertical Tree-Climbing Positioning**: Climb up or down tree trunks (`165 px` to `435 px`) to alter launch geometry and earn up to **`+3` elevation bonus damage**.
-- **2D Parabolic Projectile Physics**: Adjust **Throw Angle (`15°–75°`)** and **Throw Power (`35%–100%`)** guided by a live golden dotted parabolic trajectory preview arc.
-- **Four Attack Options & Canopy Shields**: Choose between reliable **Standard Attacks** and aimed skill-shot throwables (**Trash Can**, **Coconut**, **Spiky Durian**), or deploy a 1-round **Canopy Shield** (`3` charges per team) to absorb an incoming hit for `0` damage.
-- **Distinct Role Mechanics**: Warriors scale offensively every turn and hit harder with heavy/high-altitude throws; Tankers regenerate health when below `60 HP` and mitigate `20%` of unshielded hit damage.
-- **Rule-Based Tactical AI (`Easy` / `Medium` / `Hard`)**: Opponents relocate across right-side canopy trees every turn, prioritize shields when injured, climb tactically, target your weakest unit, and solve closed-form ballistic trajectories scaled by difficulty.
-- **Zero External Assets**: All visuals are rendered procedurally via Pygame primitives, and all 7 retro sound effects are synthesized in memory as 16-bit PCM WAV buffers using Python's standard `wave`, `struct`, and `math` modules.
-- **Live & Persistent Battle Logging**: Timestamped `[YYYY-MM-DD HH:MM:SS]` combat events stream to a scrollable HUD sidebar and save automatically to `battle_event_log.txt`.
+- **Dual Battle Modes**: classic **1v1 Duel** or tactical **3v3 Squad** battles across rainforest trees.
+- **Three Professions (class inheritance)**: `MonkeyUnit` base class with `TrashCanMonkey`, `CoconutMonkey` and `DurianMonkey` subclasses, each with its own stats, passive, Standard attack and Special throwable.
+- **Three Actions per Turn**: **Standard** (auto-aimed, always hits), **Special** (manually aimed, cooldown, side effect) or **Defend** (halve the next hit).
+- **Stamina & Aim**: Specials and climbing cost stamina; low stamina widens the random spread of your throw. The preview shows the arc to its apex plus two spread edge lines.
+- **Tree Climbing**: climb up to 2 steps per turn for up to **+3 height bonus** damage (the Coconut Monkey climbs free and gets extra damage up high).
+- **Status Effects**: Trash Can **stun** (Standard only), Coconut **slide** (knocked to the bottom), Durian **bleed** (−2 HP for 3 turns), with icons above each monkey.
+- **Comeback Mechanics**: low-HP critical hits (HP ≤ 30 → 25 % chance of ×1.5) and EPX for the defender too.
+- **Rule-Based AI (`Easy` / `Medium` / `Hard`)**: weighted random Attack / Special / Defend choice (favours Defend below 50 % HP), climbs in its own tree and aims with a difficulty-scaled error plus the same stamina spread as you.
+- **Match Statistics**: the end screen shows total damage, Special hit rate, biggest hit and critical hits per side.
+- **Zero External Assets**: visuals are drawn with Pygame primitives; all 7 sound effects are synthesized in memory with `wave`, `struct` and `math`.
+- **Live & Persistent Battle Logging**: timestamped events stream to the sidebar and to `battle_event_log.txt`.
 
 ---
 
 ## Game Mechanics
 
-### Warrior vs. Tanker Comparison
+The full rulebook is in [docs/GAME_RULES.md](docs/GAME_RULES.md). Summary:
 
-Every combatant starts at **Rank 1**, **100 / 100 HP**, and **0 EXP**, with randomized starting stats and distinct role functions:
+### The Three Monkeys
 
-| Feature | Warrior (Crimson Headband) | Tanker (Cobalt Headband) |
-| :--- | :--- | :--- |
-| **Initial ATK Range** | `5 – 20` | `1 – 10` |
-| **Initial DEF Range** | `1 – 10` | `5 – 15` |
-| **Turn-Start Passive (`role_turn_start_effect`)** | **Warrior Fury**: Gains **`+1 ATK`** at the start of every turn. | **Tanker Regen**: Recovers **`+4 HP`** at turn start when `HP < 60`. |
-| **Attack Bonus (`role_attack_bonus`)** | **`+2` DMG** with Coconut, **`+4` DMG** with Durian, plus **`+1` / `+2` DMG** at height bonus `2` / `3`. | `+0` |
-| **Armor Mitigation (`role_incoming_damage_modifier`)** | None (`100%` unshielded damage taken). | **Tanker Armor**: Reduces unshielded hit damage by **`20%`** (minimum `1` when raw damage `> 0`). |
+Every monkey starts at **Level 1**, **100 HP**, **0 EPX**, with random ATK/DEF inside its range.
 
-### Attack Types & Damage Rules
+| | Trash Can Monkey | Coconut Monkey | Durian Monkey |
+| :--- | :---: | :---: | :---: |
+| **ATK / DEF** | `8–12` / `6–10` | `10–14` / `4–8` | `12–16` / `2–6` |
+| **Passive** | Iron Skin: unshielded hits ×0.8 (min 1) | High Ground: +1 / +2 DMG at height 2 / 3, free climbing | Fury: +1 ATK each turn (max +5) |
+| **Standard `[1]`** | Bottle Cap: +1 DMG, 8 stamina | Coconut Shell: +2 DMG, 10 stamina | Durian Branch: +0 DMG, 12 stamina |
+| **Special `[2]`** | Trash Can: base 12, 15 stamina, every 3rd turn | Coconut: base 10, 20 stamina, every 2nd turn | Durian: base 18, 30 stamina, every 3rd turn |
+| **Side effect** | Stun: Standard only next turn | Slide to the bottom of the tree | Bleed: −2 HP × 3 turns |
 
-| Key | Attack / Action | Base Damage | Mechanics & Formula |
-| :---: | :--- | :---: | :--- |
-| **`1`** | **Standard Attack** | Stat Clash | $\max(0,\ \text{ATK} - \text{DEF} + \text{random}(-5, 10) + \text{height\_bonus} + \text{role\_bonus})$. Auto-calibrates arc if current sliders would miss wide. |
-| **`2`** | **Trash Can** | `20` | Aimed parabolic throwable scaled by `(20 + (ATK - DEF) + height_bonus + role_bonus) * aim_accuracy`. |
-| **`3`** | **Coconut** | `30` | Aimed parabolic throwable (`+2` Warrior heavy bonus) scaled by stat offset, height bonus, and `aim_accuracy`. |
-| **`4`** | **Spiky Durian** | `40` | Heavy 12-spike throwable (`+4` Warrior heavy bonus) scaled by stat offset, height bonus, and `aim_accuracy`. |
-| **`5`** | **Canopy Shield** | `0` DMG Taken | Consumes `1` of `3` team shield charges; blocks the next incoming hit (`0` HP lost) for `1` round. |
+### Damage
 
-- **Trajectory Accuracy (`compute_aim_accuracy`)**:
-  - **Direct Hit (`<= 38 px`)**: `1.0` (`100%` damage)
-  - **Canopy Graze (`38 px – 95 px`)**: Linearly interpolated between `0.90` and `0.45`
-  - **Wide Miss (`> 95 px`)**: `0.0` (`0` damage; does not consume defender's shield)
-- **Experience & Multi-Rank Promotion**:
-  - **Attacker EXP**: Equal to actual HP damage dealt.
-  - **Defender EXP** (when surviving): `DEF` for `1–10` DMG, `round(DEF * 1.20)` (**+20%**) for `> 10` DMG, or `round(DEF * 1.50)` (**+50%**) for `<= 0` DMG (including shield blocks).
-  - **Promotion Loop**: Evaluated with `while exp >= 100:`, subtracting `100` EXP per promotion and granting **`+1 Rank`**, **`+2 ATK`**, and **`+1 DEF`**.
+- **Standard**: $\max(0,\ \text{ATK} - \text{DEF} + R + H + B)$ — auto-aimed, always hits.
+- **Special**: $\max(0,\ \text{round}((\text{Base} + \text{ATK} - \text{DEF} + R + H) \times \text{Acc}))$.
+- $R$ = random `−5…+10`, $H$ = height bonus (+ High Ground), $B$ = Standard bonus, Acc = accuracy.
+- Order: raw damage → low-HP crit → shield halves (rounded down) **or** Iron Skin ×0.8 → HP & EPX → side effect (Special, damage > 0, not shielded) → eliminations.
+- **Accuracy**: direct hit (`≤ 38 px`) 100 %, graze (`38–95 px`) 90 % → 45 %, miss (`> 95 px`) 0 % and the shield is not used up.
+- **Stamina spread** at release: angle ±(2 + 10(1 − S/100))°, power ±(2 + 12(1 − S/100)) %, S = stamina left after paying.
 
-### Rule-Based Tactical AI & Difficulty Levels
+### Stamina, Defend and EPX
 
-> **Note on AI Implementation:** Opponents use deterministic rule-based heuristics and analytical ballistic equations — the game does **not** use machine learning, neural networks, or generative AI APIs.
+- **Stamina** 0–100: player monkeys start at 70, AI at 100 (the player moves first); +15 each own turn (not the first); climbing up costs 5 per step.
+- **Defend `[3]`**: 3 per team per match; halves the next hit and blocks its side effect; +15 extra stamina; fades at your next turn start.
+- **EPX**: attacker gains the damage dealt; a surviving defender gains DEF (×1.2 if damage > 10, ×1.5 if 0). Every 100 EPX: Level +1, ATK +2, DEF +1 (multiple levels at once).
 
-On **every AI turn**, living AI units first leap to new non-overlapping right-side canopy trees (`tree_x` and `tree_y`), prioritize **Canopy Shield** if any unshielded AI unit has `HP < 50` and charges remain, or select their highest-`ATK` attacker to climb tactically and fire at the lowest-`HP` player monkey:
+### Rule-Based AI & Difficulty Levels
 
-| Difficulty | Angle Variance | Power Variance | Weapon Weights (`Std / Can / Coco / Durian`) | Max Climb Steps | Smart Climb Rate |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Easy** | `±7.0°` | `±9.0%` | `45 / 25 / 20 / 10` | `1` | `40%` |
-| **Medium** | `±2.4°` | `±3.0%` | `20 / 25 / 30 / 25` | `1` | `82%` |
-| **Hard** | `±0.6°` | `±0.9%` | `8 / 12 / 35 / 45` | `2` | `100%` |
+> **Note on AI Implementation:** opponents use rule-based heuristics and analytical ballistic equations — no machine learning or generative AI APIs.
+
+Each AI turn picks an action by weighted random — **HP ≥ 50 %: Standard 60 / Special 25 / Defend 15; HP < 50 %: 40 / 15 / 45** — after removing actions it cannot use. Defend goes to its lowest-HP monkey; otherwise its highest-ATK monkey climbs and attacks your lowest-HP monkey.
+
+| Difficulty | Special Aim Error | Max Climb Steps | Follows Climb Strategy |
+| :--- | :---: | :---: | :---: |
+| **Easy** | `±7.0°`, `±9.0%` | `1` | `40%` |
+| **Medium** | `±2.4°`, `±3.0%` | `1` | `82%` |
+| **Hard** | `±0.6°`, `±0.9%` | `2` | `100%` |
 
 ---
 
@@ -118,16 +118,17 @@ python canopy_clash.py
 
 | Control | Setup Screen | Battle (`PLAYER_TURN`) |
 | :--- | :--- | :--- |
-| **Mouse Click** | Toggle `1v1`/`3v3`, `Easy`/`Medium`/`Hard`, focus name box, pick `Warrior`/`Tanker`, start match | Click HUD buttons or click directly on any friendly/enemy monkey to select |
-| **`W` / `Up`**, **`S` / `Down`** | Type into focused name slot | Climb Up / Climb Down active tree trunk (`+0..+3` height bonus) |
-| **`Q` / `E`** | Type into focused name slot | Decrease / Increase Throw Angle (`15°–75°`, hold `Shift` for `±5°`) |
-| **`Left` / `Right`** | — | Decrease / Increase Throw Power (`35%–100%`, hold `Shift` for `±5%`) |
-| **`1` / `2` / `3` / `4`** | Type into focused name slot | Fire **Standard** / **Trash Can** / **Coconut** / **Spiky Durian** |
-| **`Space` / `Enter`** | `Enter` launches match | Repeat throw with currently highlighted weapon (`Enter` rematches on `GAME_OVER`) |
-| **`5`** | Type into focused name slot | Activate **Canopy Shield** (`3` per team, blocks 1 hit for 1 round) |
+| **Mouse Click** | Toggle `1v1`/`3v3`, `Easy`/`Medium`/`Hard`, focus name box, pick Trash Can / Coconut / Durian, start match | Click HUD buttons, or click a friendly/enemy monkey to select it |
+| **`W` / `Up`**, **`S` / `Down`** | Type into focused name slot | Climb up (5 stamina, free for Coconut) / down (free); max 2 steps per turn |
+| **`Q` / `E`** | Type into focused name slot | Angle −1 / +1 (`15°–75°`, hold `Shift` for `±5°`) |
+| **`Left` / `Right`** | — | Power −1 / +1 (`35%–100%`, hold `Shift` for `±5%`) |
+| **`1`** | Type into focused name slot | **Standard** attack (auto-aim, always hits) |
+| **`2`** | Type into focused name slot | **Special** throw with the current angle/power |
+| **`3`** | Type into focused name slot | **Defend** (Canopy Shield: next hit halved) |
+| **`Space` / `Enter`** | `Enter` launches match | Repeat the last attack type (`Enter` rematches on `GAME_OVER`) |
 | **`Tab` / `T`** | `Tab` cycles name input slots | `Tab` cycles active ally (`3v3`); `T` cycles enemy target (`3v3`) |
 | **`D`** | Cycles AI Difficulty (when name box unfocused) | Cycles AI Difficulty (`Easy -> Medium -> Hard`) |
-| **`M`** | Mute/Unmute audio (when name box unfocused) | Toggle procedural sound effects (`Audio: ON / OFF`) |
+| **`M`** | Mute/Unmute audio (when name box unfocused) | Toggle sound effects (`Audio: ON / OFF`) |
 | **Mouse Wheel** | Scroll Battle Event Log | Scroll Battle Event Log sidebar |
 
 ---
@@ -141,11 +142,11 @@ canopy_clash.py          entry point + backward-compatible re-exports
 canopy/
 ├── config.py            constants, tuning values, difficulty profiles, colours
 ├── services.py          EventLogger, SoundManager
-├── rules.py             damage / EXP / profession stat formulas
-├── units.py             MonkeyUnit, Team
+├── rules.py             damage / spread / crit / EPX / stat formulas
+├── units.py             MonkeyUnit base + 3 profession subclasses, Team
 ├── ui.py                FloatingText, UIButton, SetupSlot
 ├── physics.py           solve_ballistic_aim, Projectile
-├── ai.py                enemy AI climb & shot decisions
+├── ai.py                enemy AI action, climb & shot decisions
 ├── renderer.py          RenderMixin: every draw / _draw_* method
 ├── input_handler.py     InputMixin: keyboard & mouse handlers
 └── game.py              CanopyClashGame state machine (inherits both mixins)
@@ -158,8 +159,9 @@ flowchart TD
     Main["main()"] --> Game["CanopyClashGame (State Machine: SETUP / PLAYER_TURN / PROJECTILE / AI_THINK / GAME_OVER)"]
     Game --> PlayerTeam["Team (Player Squad, 3 Shields)"]
     Game --> AITeam["Team (AI Squad, 3 Shields)"]
-    PlayerTeam --> UnitsP["MonkeyUnit (1 or 3 Combatants)"]
-    AITeam --> UnitsA["MonkeyUnit (1 or 3 AI## Combatants)"]
+    PlayerTeam --> UnitsP["MonkeyUnit subclasses (1 or 3)"]
+    AITeam --> UnitsA["MonkeyUnit subclasses (1 or 3 AI##)"]
+    UnitsP --> Prof["TrashCanMonkey / CoconutMonkey / DurianMonkey"]
     Game --> Proj["Projectile (Parabolic Physics & Preview Arc)"]
     Game --> UI["UIButton & FloatingText (HUD Controls & Combat Popups)"]
     Game --> Audio["SoundManager (In-Memory Procedural PCM WAV)"]
@@ -168,14 +170,15 @@ flowchart TD
 
 ### Core Implemented Classes
 
-- **`MonkeyUnit`**: Encapsulates unit identity (`name`, `profession`, `is_player`), combat stats (`hp`, `max_hp`, `atk`, `defense`, `exp`, `rank`), canopy coordinates (`tree_x`, `tree_y`), shield state, `climb()`, `height_bonus()`, profession hooks (`role_turn_start_effect`, `role_attack_bonus`, `role_incoming_damage_modifier`), `take_damage()`, and `gain_exp()`.
-- **`Team`**: Aggregates `1` or `3` `MonkeyUnit` instances, tracks shared `shields_remaining` (`3`), enforces 1-round shield expiration (`expire_shields`), queries living combatants (`living_units`, `has_living_units`), and purges fallen units (`remove_defeated`).
-- **`Projectile`**: Integrates 2D parabolic motion (`vx`, `vy`, `GRAVITY = 520 px/s²`) across 4 sub-steps per frame for anti-tunneling collision detection, records closest approach distances per enemy, renders spinning projectile artwork and fading trails, and exposes `sample_preview_points()` for the golden aiming arc.
+- **`MonkeyUnit`** (base class): identity (`name`, `is_player`), stats (`hp`, `atk`, `defense`, `epx`, `level`, `stamina`), tree position, shield and status effects (`stun_turns`, `bleed_turns`, `slide_marker`), cooldown, `climb()`, `height_bonus()`, `take_damage()`, `begin_turn()` and `gain_epx()`. Subclasses override `modify_incoming_damage`, `passive_height_bonus`, `climb_cost`, `turn_start_passive` and `special_attack(target)`.
+- **`TrashCanMonkey` / `CoconutMonkey` / `DurianMonkey`**: the three professions; `create_monkey(name, profession)` builds the right one.
+- **`Team`**: 1 or 3 monkeys, the shared 3 shields (`activate_shield`, `expire_shields`), the 2-step climb budget per turn (`try_climb`), team turn start/end, and `remove_defeated`.
+- **`Projectile`**: Integrates 2D parabolic motion (`vx`, `vy`, `GRAVITY = 520 px/s²`) across 4 sub-steps per frame for anti-tunneling collision detection, records closest approach distances per enemy, renders spinning artwork for all six throwables, and exposes `sample_preview_arc()` for the aim preview (to the apex + 0.2 s).
 - **`EventLogger`**: Formats battle events with `[YYYY-MM-DD HH:MM:SS]` timestamps, maintains categorized entries + scroll state for the right-hand HUD log, and appends entries immediately to disk.
 - **`SoundManager`**: Synthesizes 7 retro 16-bit mono PCM `.wav` waveforms (`throw`, `hit`, `shield`, `climb`, `promote`, `win`, `lose`) in memory via `io.BytesIO`, gracefully supporting headless/dummy audio environments and live `M` muting.
 - **`UIButton`**: Reusable Pygame control component handling hover highlights, gold selection borders, sublabels, hit-testing (`contains`), and strict visual/interactive lockout outside `PLAYER_TURN`.
-- **`FloatingText`**: Rising, alpha-fading combat telemetry popups (`-HP`, `+EXP`, `+1 ATK`, `+4 HP`, `TREE LEAP!`, `SHIELD BLOCKED!`, `PROMOTION!`).
-- **`CanopyClashGame`**: Top-level controller orchestrating the `60 FPS` loop, 5-state turn machine, AI relocation/climbing/ballistics (`relocate_ai_units`, `execute_ai_decision`), layered rainforest rendering, and input dispatch.
+- **`FloatingText`**: Rising, fading combat popups (`-HP`, `+EPX`, `+1 ATK`, `CRITICAL!`, `STUNNED!`, `SHIELD UP!`, `LEVEL UP!`).
+- **`CanopyClashGame`**: Top-level controller: the `60 FPS` loop, 5-state turn machine, turn start/end, the three player actions, AI turns (`execute_ai_decision`), combat resolution, match statistics, rendering and input dispatch.
 
 ### Projectile Physics & Ballistic Solver
 
@@ -183,7 +186,7 @@ Given launch angle $\theta \in [15^\circ, 75^\circ]$ and power percentage $p \in
 
 $$x(t) = x_0 \pm v \cos(\theta)\,t, \qquad y(t) = y_0 - v \sin(\theta)\,t + \tfrac{1}{2} g t^2$$
 
-Both `Projectile.sample_preview_points()` and `Projectile.update()` evaluate identical kinematics so the golden preview curve matches projectile flight. For AI turns (and uncalibrated Standard Attacks), `solve_ballistic_aim()` solves the exact speed $v$ required to intersect $(x_t, y_t)$ across candidate elevation angles:
+`Projectile.sample_preview_arc()` and `Projectile.update()` use the same kinematics, so the preview matches the flight (before the stamina spread). For Standard attacks and the AI's Special aim, `solve_ballistic_aim()` solves the exact speed $v$ required to intersect $(x_t, y_t)$ across candidate elevation angles:
 
 $$v = \sqrt{\frac{g \, \Delta x^2}{2 \cos^2\theta \, (\Delta y + \Delta x \tan\theta)}}$$
 
@@ -212,9 +215,10 @@ python -m pytest tests/test_gui.py -v
 ```
 
 ### Verified Test Results
-- **Headless Automated Pytest Suite**: **`27 passed, 0 failed, 0 skipped`** across 7 test modules (`test_monkey_unit.py`, `test_combat.py`, `test_team.py`, `test_projectile.py`, `test_ai.py`, `test_game_state.py`, `test_gui.py`).
-- **Scripted Live Windowed GUI Acceptance Harness**: **`16 / 16` checks passed** running on the native macOS `cocoa` display driver (`1280x760`) and `coreaudio` mixer, producing the 6 verified screenshots in `docs/screenshots/`.
-- See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) for full details and the distinction between headless unit tests, scripted live-window GUI acceptance checks, and interactive playtesting.
+- **Headless Automated Pytest Suite**: **`47 passed, 0 failed, 0 skipped`** across 7 test modules (`test_monkey_unit.py`, `test_combat.py`, `test_team.py`, `test_projectile.py`, `test_ai.py`, `test_game_state.py`, `test_gui.py`).
+- **Headless match smoke runs**: dozens of complete 1v1 and 3v3 matches played through the real game loop at every difficulty with no errors or stuck states.
+- The screenshots in `docs/screenshots/` were rendered from real game states of the current build (headless, dummy video driver).
+- See [docs/TEST_REPORT.md](docs/TEST_REPORT.md) for details, including the balance check on the real game code.
 
 ---
 

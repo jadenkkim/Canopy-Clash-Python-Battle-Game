@@ -6,7 +6,7 @@ setup-screen unit slot.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Dict, Optional, Tuple
 
 import pygame
 
@@ -16,12 +16,19 @@ from canopy.config import (
     COL_GOLD,
     COL_TEXT_LIGHT,
     COL_TEXT_MUTED,
+    PROFESSIONS,
 )
+
+# Setup-screen card geometry (shared by the renderer and the click handler)
+SETUP_CARD_WIDTH: int = 268
+SETUP_CARD_GAP: int = 22
+SETUP_CARD_Y: int = 185
+SETUP_CARD_HEIGHT: int = 335
 
 
 @dataclass
 class FloatingText:
-    """Animated combat popup (`-HP`, `+EXP`, `SHIELD BLOCKED!`, `PROMOTION!`)."""
+    """Animated combat popup (`-HP`, `+EPX`, `CRITICAL!`, `LEVEL UP!`)."""
 
     text: str
     x: float
@@ -118,12 +125,30 @@ class UIButton:
             )
 
 
-# ---------------------------------------------------------------------------
-# Main Game Controller State Machine
-# ---------------------------------------------------------------------------
 @dataclass
 class SetupSlot:
     """Editable player unit slot on the Setup screen."""
 
     name: str
-    profession: str = "Warrior"
+    profession: str = "TrashCan"
+
+
+def setup_card_x(index: int, count: int, arena_width: int) -> int:
+    """Left x of setup card `index` when `count` cards are centred in the arena."""
+    total_w = count * SETUP_CARD_WIDTH + (count - 1) * SETUP_CARD_GAP
+    return (arena_width - total_w) // 2 + index * (SETUP_CARD_WIDTH + SETUP_CARD_GAP)
+
+
+def setup_card_rects(
+    index: int, count: int, arena_width: int
+) -> Tuple[pygame.Rect, Dict[str, pygame.Rect]]:
+    """Name box and the three profession buttons of setup card `index`."""
+    cx = setup_card_x(index, count, arena_width)
+    name_rect = pygame.Rect(cx + 18, 355, SETUP_CARD_WIDTH - 36, 36)
+    gap = 6
+    btn_w = (SETUP_CARD_WIDTH - 36 - 2 * gap) // len(PROFESSIONS)
+    prof_rects = {
+        prof: pygame.Rect(cx + 18 + k * (btn_w + gap), 425, btn_w, 46)
+        for k, prof in enumerate(PROFESSIONS)
+    }
+    return name_rect, prof_rects

@@ -4,7 +4,23 @@ All notable changes to **Canopy Clash: Tree-Climbing Monkey Battle** are documen
 
 ## [Unreleased]
 
-### Changed
+### Changed — new rule set (see `docs/GAME_RULES.md`)
+- **Three professions replace Warrior/Tanker**: `TrashCanMonkey` (ATK 8–12, DEF 6–10, Iron Skin ×0.8), `CoconutMonkey` (ATK 10–14, DEF 4–8, High Ground +1/+2 and free climbing) and `DurianMonkey` (ATK 12–16, DEF 2–6, Fury +1 ATK per turn, max +5). They are subclasses of `MonkeyUnit`, which is now an abstract base class; `create_monkey()` builds the right one.
+- **Three actions per turn replace the four attack types**: `[1]` Standard (auto-aimed, always hits: Bottle Cap / Coconut Shell / Durian Branch), `[2]` Special (the profession's own throwable, manually aimed, with cooldown and a side effect) and `[3]` Defend. `Space`/`Enter` repeats the last attack type.
+- **Side effects**: Trash Can stun (Standard only next turn), Coconut slide (to the bottom of the tree), Durian bleed (−2 HP for 3 turns, can eliminate), shown as icons above each monkey.
+- **Stamina** (0–100): player monkeys start at 70, AI monkeys at 100; +15 per own turn (not the first), +15 more on Defend; Standard, Special and climbing up cost stamina.
+- **Stamina spread**: a Special's angle and power deviate at release, more at low stamina (based on the stamina left after paying). The aim preview now stops at the apex + 0.2 s and shows two spread edge arcs.
+- **Climbing**: at most 2 steps per turn (team total in 3v3); 5 stamina per step up, free for the Coconut Monkey.
+- **Canopy Shield** now halves the next hit (rounded down) instead of blocking it, blocks its side effect, and is not used up by a complete miss.
+- **Low-HP critical hit**: attacker HP ≤ 30 → 25 % chance of ×1.5 damage.
+- **Damage formulas**: Standard `max(0, ATK − DEF + R + H + B)`, Special `max(0, round((Base + ATK − DEF + R + H) × Acc))` with `R` = −5…+10 and round-half-up everywhere.
+- **EXP/Rank renamed to EPX/Level**; the defender also earns EPX (DEF ×1.2 / ×1 / ×1.5).
+- **AI**: weighted random Standard / Special / Defend choice by HP (60/25/15, below 50 % HP 40/15/45), climbs in its own tree instead of jumping between trees, and gets the same stamina spread as the player on top of its difficulty aim error.
+- **Angle and power** change by ±1 per press (`Shift` for ±5); the match starts at 45° / 67 %.
+- **End screen** shows per-side match statistics: total damage, Special hit rate (direct / graze / miss), biggest hit and critical hits.
+- Tests rewritten for the new rules (`47 passed`); README, `docs/GAME_RULES.md`, `docs/ARCHITECTURE.md`, `docs/TEST_REPORT.md` and all screenshots updated.
+
+### Changed — code structure
 - Split the 3,100-line `canopy_clash.py` into the `canopy/` package (`config`, `services`, `rules`, `units`, `ui`, `physics`, `ai`, `renderer`, `input_handler`, `game`). Code was moved verbatim with no gameplay changes; drawing and input handling became `RenderMixin` and `InputMixin`, which `CanopyClashGame` inherits.
 - `canopy_clash.py` is now the entry point plus backward-compatible re-exports; `python canopy_clash.py` and `from canopy_clash import ...` work as before.
 - CI compiles the whole package (`compileall`) instead of only `canopy_clash.py`.

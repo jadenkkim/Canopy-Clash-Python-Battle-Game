@@ -1,4 +1,4 @@
-"""Unit tests for Standard Attack, Throwable items, accuracy bands, and defender EXP."""
+"""Unit tests for damage formulas, accuracy, stamina spread, low-HP crits and defender EPX."""
 
 from __future__ import annotations
 
@@ -14,94 +14,135 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import pytest  # noqa: E402
 from canopy_clash import (  # noqa: E402
     DIRECT_HIT_RADIUS,
-    MonkeyUnit,
+    MAX_ANGLE,
+    MAX_POWER,
+    MIN_ANGLE,
+    MIN_POWER,
     SPLASH_HIT_RADIUS,
     THROWABLE_BASE_DAMAGE,
     TREE_MAX_Y,
     TREE_MIN_Y,
+    apply_low_hp_crit,
+    apply_stamina_spread,
     calculate_raw_damage,
-    calculate_target_exp,
+    calculate_target_epx,
     compute_aim_accuracy,
+    create_monkey,
+    round_half_up,
+    stamina_spread,
 )
 
 
-def test_standard_attack_damage_formula_and_clamping() -> None:
-    """Verify Standard Attack formula ATK - DEF + random(-5, 10) + height + role, clamped >= 0."""
-    attacker = MonkeyUnit("A", "Tanker", tree_y=TREE_MAX_Y, atk=14, defense=8)
-    target = MonkeyUnit("B", "Warrior", tree_y=TREE_MAX_Y, atk=10, defense=9)
+def _roll(seed: int) -> int:
+    return random.Random(seed).randint(-5, 10)
 
-    rng_check = random.Random(12345)
-    expected_roll = rng_check.randint(-5, 10)
 
-    rng_actual = random.Random(12345)
-    dmg = calculate_raw_damage(attacker, target, "Standard", aim_accuracy=1.0, rng=rng_actual)
-    assert dmg == max(0, 14 - 9 + expected_roll)
+def test_standard_attack_formula_with_profession_bonus() -> None:
+    """Standard = max(0, ATK - DEF + R + H + B); B is +1 / +2 / +0 by profession."""
+    target = create_monkey("Target", "Durian", tree_y=TREE_MAX_Y, atk=12, defense=5)
+    for prof, bonus in (("TrashCan", 1), ("Coconut", 2), ("Durian", 0)):
+        attacker = create_monkey("A", prof, tree_y=TREE_MAX_Y, atk=12, defense=5)
+        dmg = calculate_raw_damage(attacker, target, "Standard", rng=random.Random(7))
+        assert dmg == max(0, 12 - 5 + _roll(7) + 0 + bonus)
 
-    # Zero damage when aim_accuracy <= 0
-    assert calculate_raw_damage(attacker, target, "Standard", aim_accuracy=0.0) == 0
-
-    # Clamped to 0 when target DEF far exceeds attacker ATK
-    weak = MonkeyUnit("Weak", "Tanker", tree_y=TREE_MAX_Y, atk=1, defense=5)
-    wall = MonkeyUnit("Wall", "Tanker", tree_y=TREE_MAX_Y, atk=5, defense=50)
+    # Clamped to 0 when DEF dwarfs ATK
+    weak = create_monkey("Weak", "TrashCan", tree_y=TREE_MAX_Y, atk=1, defense=5)
+    wall = create_monkey("Wall", "TrashCan", tree_y=TREE_MAX_Y, atk=5, defense=50)
     for seed in range(30):
-        assert calculate_raw_damage(weak, wall, "Standard", 1.0, rng=random.Random(seed)) == 0
-
-
-def test_throwable_item_damage_calculations() -> None:
-    """Verify Trash Can (20), Coconut (30), and Durian (40) base and modified damages."""
-    assert THROWABLE_BASE_DAMAGE == {
-        "Standard": 0,
-        "Trash Can": 20,
-        "Coconut": 30,
-        "Durian": 40,
-    }
-
-    # Neutral ATK == DEF, ground level (height_bonus=0), Tanker attacker (role_bonus=0)
-    atk_u = MonkeyUnit("Thrower", "Tanker", tree_y=TREE_MAX_Y, atk=10, defense=10)
-    def_u = MonkeyUnit("Receiver", "Warrior", tree_y=TREE_MAX_Y, atk=10, defense=10)
-    assert calculate_raw_damage(atk_u, def_u, "Trash Can", aim_accuracy=1.0) == 20
-    assert calculate_raw_damage(atk_u, def_u, "Coconut", aim_accuracy=1.0) == 30
-    assert calculate_raw_damage(atk_u, def_u, "Durian", aim_accuracy=1.0) == 40
-
-    # Warrior at peak height (+3 height bonus, +4 Durian heavy bonus, +2 high-altitude bonus)
-    warrior_peak = MonkeyUnit("Sniper", "Warrior", tree_y=TREE_MIN_Y, atk=16, defense=6)
-    # base=40, stat_offset=(16-10)=6, height=3, role=(4+2)=6 -> 55 on direct hit
-    assert calculate_raw_damage(warrior_peak, def_u, "Durian", aim_accuracy=1.0) == 55
-    # Grazing 0.50 accuracy scales proportionally
-    assert calculate_raw_damage(warrior_peak, def_u, "Durian", aim_accuracy=0.5) == round(55 * 0.5)
-    # Miss (0.0 accuracy) deals 0 damage
-    assert calculate_raw_damage(warrior_peak, def_u, "Durian", aim_accuracy=0.0) == 0
+        assert calculate_raw_damage(weak, wall, "Standard", rng=random.Random(seed)) == 0
 
     with pytest.raises(ValueError):
-        calculate_raw_damage(atk_u, def_u, "Banana Peel")
+        calculate_raw_damage(weak, wall, "Banana Peel")
+
+
+def test_special_attack_formula_base_accuracy_and_miss() -> None:
+    """Special = max(0, round((Base + ATK - DEF + R + H) x Acc)); a miss deals 0."""
+    assert THROWABLE_BASE_DAMAGE == {"Trash Can": 12, "Coconut": 10, "Durian": 18}
+
+    target = create_monkey("T", "TrashCan", tree_y=TREE_MAX_Y, atk=10, defense=10)
+    for prof, base in (("TrashCan", 12), ("Coconut", 10), ("Durian", 18)):
+        attacker = create_monkey("A", prof, tree_y=TREE_MAX_Y, atk=10, defense=10)
+        full = calculate_raw_damage(attacker, target, "Special", 1.0, rng=random.Random(3))
+        assert full == max(0, base + _roll(3))
+        graze = calculate_raw_damage(attacker, target, "Special", 0.5, rng=random.Random(3))
+        assert graze == max(0, round_half_up((base + _roll(3)) * 0.5))
+        assert calculate_raw_damage(attacker, target, "Special", 0.0) == 0
+
+
+def test_height_coconut_passive_and_durian_fury_enter_the_formula() -> None:
+    """H includes the Coconut High Ground passive; ATK includes Durian fury and levels."""
+    target = create_monkey("T", "TrashCan", tree_y=TREE_MAX_Y, atk=10, defense=10)
+
+    coconut = create_monkey("C", "Coconut", tree_y=TREE_MIN_Y, atk=10, defense=5)
+    assert coconut.height_bonus() == 3
+    assert coconut.attack_height_bonus() == 5  # +3 height, +2 High Ground
+    dmg = calculate_raw_damage(coconut, target, "Standard", rng=random.Random(1))
+    assert dmg == max(0, 10 - 10 + _roll(1) + 5 + 2)
+
+    durian = create_monkey("D", "Durian", tree_y=TREE_MAX_Y, atk=12, defense=4)
+    durian.fury = 5
+    assert durian.effective_atk == 17
+    dmg = calculate_raw_damage(durian, target, "Special", 1.0, rng=random.Random(2))
+    assert dmg == max(0, 18 + 17 - 10 + _roll(2))
+
+
+def test_low_hp_critical_hit() -> None:
+    """Attacker HP <= 30 and damage > 0 -> 25% chance of x1.5 (rounded half up)."""
+    class FixedRng:
+        def __init__(self, value: float) -> None:
+            self.value = value
+
+        def random(self) -> float:
+            return self.value
+
+    assert apply_low_hp_crit(30, 9, FixedRng(0.10)) == (14, True)  # 13.5 -> 14
+    assert apply_low_hp_crit(30, 9, FixedRng(0.30)) == (9, False)
+    assert apply_low_hp_crit(31, 9, FixedRng(0.0)) == (9, False)  # HP too high
+    assert apply_low_hp_crit(10, 0, FixedRng(0.0)) == (0, False)  # no damage, no crit
+
+    crits = sum(apply_low_hp_crit(20, 10, random.Random(s))[1] for s in range(4000))
+    assert 0.21 < crits / 4000 < 0.29
 
 
 def test_direct_graze_and_miss_accuracy_tiers() -> None:
-    """Verify compute_aim_accuracy for direct hits, splash grazes, and misses."""
+    """compute_aim_accuracy: 1.0 direct, 0.90 -> 0.45 graze, 0.0 miss."""
     assert compute_aim_accuracy(0.0) == 1.0
     assert compute_aim_accuracy(DIRECT_HIT_RADIUS) == 1.0
-
-    mid_dist = (DIRECT_HIT_RADIUS + SPLASH_HIT_RADIUS) / 2.0
-    mid_acc = compute_aim_accuracy(mid_dist)
+    mid_acc = compute_aim_accuracy((DIRECT_HIT_RADIUS + SPLASH_HIT_RADIUS) / 2.0)
     assert 0.45 < mid_acc < 0.90
-
-    edge_acc = compute_aim_accuracy(SPLASH_HIT_RADIUS)
-    assert edge_acc == pytest.approx(0.45, abs=1e-3)
-
+    assert compute_aim_accuracy(SPLASH_HIT_RADIUS) == pytest.approx(0.45, abs=1e-3)
     assert compute_aim_accuracy(SPLASH_HIT_RADIUS + 0.1) == 0.0
     assert compute_aim_accuracy(250.0) == 0.0
 
 
-def test_defender_target_exp_bonuses() -> None:
-    """Verify Target EXP base DEF, +20% for damage > 10, and +50% for damage <= 0."""
-    # 1 <= damage <= 10 -> exact DEF
-    assert calculate_target_exp(target_def=10, actual_damage=1) == 10
-    assert calculate_target_exp(target_def=10, actual_damage=10) == 10
+def test_stamina_spread_size_and_application() -> None:
+    """Spread: angle +/-(2 + 10(1-S/100)) deg, power +/-(2 + 12(1-S/100)) %."""
+    assert stamina_spread(100) == pytest.approx((2.0, 2.0))
+    assert stamina_spread(50) == pytest.approx((7.0, 8.0))
+    assert stamina_spread(0) == pytest.approx((12.0, 14.0))
+    assert stamina_spread(250) == pytest.approx((2.0, 2.0))  # clamped
 
-    # damage > 10 -> +20% bonus
-    assert calculate_target_exp(target_def=10, actual_damage=11) == 12
-    assert calculate_target_exp(target_def=15, actual_damage=30) == 18
+    rng = random.Random(9)
+    for _ in range(500):
+        ang, pwr = apply_stamina_spread(45, 60, 50, rng)
+        assert 45 - 7.0 <= ang <= 45 + 7.0
+        assert 60 * 0.92 - 1e-9 <= pwr <= 60 * 1.08 + 1e-9
+    # Results never leave the aiming bounds
+    for _ in range(300):
+        ang, pwr = apply_stamina_spread(MAX_ANGLE, MAX_POWER, 0, rng)
+        assert MIN_ANGLE <= ang <= MAX_ANGLE and MIN_POWER <= pwr <= MAX_POWER
 
-    # damage <= 0 (including shield block) -> +50% bonus
-    assert calculate_target_exp(target_def=10, actual_damage=0) == 15
-    assert calculate_target_exp(target_def=12, actual_damage=0) == 18
+
+def test_round_half_up_and_defender_epx() -> None:
+    """Rulebook rounding (.5 up) and defender EPX = DEF x1.2 / x1 / x1.5."""
+    assert round_half_up(4.5) == 5
+    assert round_half_up(2.5) == 3
+    assert round_half_up(5.6) == 6
+    assert round_half_up(5.4) == 5
+
+    assert calculate_target_epx(target_def=10, actual_damage=1) == 10
+    assert calculate_target_epx(target_def=10, actual_damage=10) == 10
+    assert calculate_target_epx(target_def=10, actual_damage=11) == 12
+    assert calculate_target_epx(target_def=15, actual_damage=30) == 18
+    assert calculate_target_epx(target_def=10, actual_damage=0) == 15
+    assert calculate_target_epx(target_def=3, actual_damage=0) == 5  # 4.5 rounds up

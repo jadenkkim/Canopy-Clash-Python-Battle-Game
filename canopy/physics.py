@@ -20,6 +20,7 @@ from canopy.config import (
     MAX_POWER,
     MIN_ANGLE,
     MIN_POWER,
+    PREVIEW_EXTRA_TIME,
 )
 from canopy.units import MonkeyUnit
 
@@ -71,10 +72,20 @@ def solve_ballistic_aim(
     return best_pair
 
 
+def launch_velocity(angle_deg: float, power_pct: float, direction_x: int) -> Tuple[float, float]:
+    """Initial (vx, vy) for a throw: speed = power% x 780 px/s, angle clamped to 15-75 deg."""
+    speed = (max(MIN_POWER, min(MAX_POWER, power_pct)) / 100.0) * MAX_LAUNCH_SPEED
+    rad = math.radians(max(MIN_ANGLE, min(MAX_ANGLE, angle_deg)))
+    return float(direction_x) * speed * math.cos(rad), -speed * math.sin(rad)
+
+
 class Projectile:
     """
     Simulates 2D parabolic projectile physics (`x`, `y`, `vx`, `vy`, gravity,
-    spin angle, motion trail) for Standard, Trash Can, Coconut, and Durian throws.
+    spin angle, motion trail) for every Standard and Special throwable.
+
+    `attack_kind` is "Standard" (auto-aimed, always hits its intended target)
+    or "Special" (manually aimed, accuracy from the closest approach).
     """
 
     def __init__(
@@ -88,17 +99,18 @@ class Projectile:
         attacker: MonkeyUnit,
         intended_target: MonkeyUnit,
         gravity: float = GRAVITY,
+        attack_kind: str = "Special",
     ) -> None:
         self.x: float = float(x)
         self.y: float = float(y)
-        speed = (max(MIN_POWER, min(MAX_POWER, power_pct)) / 100.0) * MAX_LAUNCH_SPEED
-        rad = math.radians(max(MIN_ANGLE, min(MAX_ANGLE, angle_deg)))
-        self.vx: float = float(direction_x) * speed * math.cos(rad)
-        self.vy: float = -speed * math.sin(rad)
+        self.vx, self.vy = launch_velocity(angle_deg, power_pct, direction_x)
         self.gravity: float = gravity
+        self.attack_kind: str = attack_kind
+        self.angle_deg: float = float(angle_deg)
+        self.power_pct: float = float(power_pct)
         self.spin_angle: float = 0.0
         self.spin_speed: float = float(direction_x) * (
-            460.0 if item_type == "Durian" else 340.0
+            460.0 if item_type in ("Durian", "Durian Branch") else 340.0
         )
         self.item_type: str = item_type
         self.attacker: MonkeyUnit = attacker
@@ -155,11 +167,8 @@ class Projectile:
         num_dots: int = 24,
         step_dt: float = 0.065,
     ) -> List[Tuple[float, float]]:
-        """Generate `(x, y)` coordinates for the live golden dotted parabolic aim preview."""
-        speed = (max(MIN_POWER, min(MAX_POWER, power_pct)) / 100.0) * MAX_LAUNCH_SPEED
-        rad = math.radians(max(MIN_ANGLE, min(MAX_ANGLE, angle_deg)))
-        vx = float(direction_x) * speed * math.cos(rad)
-        vy = -speed * math.sin(rad)
+        """Generate evenly timed `(x, y)` points along a throw's path (stops at the arena edge)."""
+        vx, vy = launch_velocity(angle_deg, power_pct, direction_x)
 
         points: List[Tuple[float, float]] = []
         px, py = start_x, start_y
@@ -168,6 +177,34 @@ class Projectile:
             x = px + vx * t
             y = py + vy * t + 0.5 * GRAVITY * t * t
             if x < 12 or x > ARENA_WIDTH - 12 or y > GROUND_Y:
+                break
+            points.append((x, y))
+        return points
+
+    @staticmethod
+    def sample_preview_arc(
+        start_x: float,
+        start_y: float,
+        angle_deg: float,
+        power_pct: float,
+        direction_x: int,
+        extra_time: float = PREVIEW_EXTRA_TIME,
+        step_dt: float = 0.04,
+    ) -> List[Tuple[float, float]]:
+        """
+        Points for the aim preview: from the launch point until the apex plus
+        `extra_time` seconds (0.2 s), so the line shows the shape of the throw
+        without revealing exactly where it lands.
+        """
+        vx, vy = launch_velocity(angle_deg, power_pct, direction_x)
+        t_end = max(0.0, -vy / GRAVITY) + extra_time
+        points: List[Tuple[float, float]] = [(start_x, start_y)]
+        steps = max(1, int(math.ceil(t_end / step_dt)))
+        for i in range(1, steps + 1):
+            t = min(t_end, i * step_dt)
+            x = start_x + vx * t
+            y = start_y + vy * t + 0.5 * GRAVITY * t * t
+            if x < 0 or x > ARENA_WIDTH or y > GROUND_Y:
                 break
             points.append((x, y))
         return points
@@ -182,7 +219,7 @@ class Projectile:
             trail_surf = pygame.Surface((radius * 2 + 2, radius * 2 + 2), pygame.SRCALPHA)
             trail_col = (
                 (190, 235, 110, alpha)
-                if self.item_type == "Durian"
+                if self.item_type in ("Durian", "Durian Branch")
                 else (255, 220, 120, alpha)
             )
             pygame.draw.circle(trail_surf, trail_col, (radius + 1, radius + 1), radius)
@@ -191,11 +228,37 @@ class Projectile:
         cx, cy = int(self.x), int(self.y)
         rad = math.radians(self.spin_angle)
 
-        if self.item_type == "Standard":
-            # Spinning jungle stone / acorn
-            pygame.draw.circle(surface, (120, 92, 62), (cx, cy), 9)
-            pygame.draw.circle(surface, (186, 148, 98), (cx - 2, cy - 2), 5)
-            pygame.draw.circle(surface, (52, 38, 24), (cx, cy), 9, 2)
+        if self.item_type == "Bottle Cap":
+            # Crimped metal bottle cap
+            pygame.draw.circle(surface, (203, 213, 225), (cx, cy), 8)
+            pygame.draw.circle(surface, (100, 116, 139), (cx, cy), 8, 2)
+            for i in range(8):
+                a = rad + i * math.pi / 4
+                pygame.draw.circle(
+                    surface,
+                    (148, 163, 184),
+                    (cx + int(8 * math.cos(a)), cy + int(8 * math.sin(a))),
+                    2,
+                )
+
+        elif self.item_type == "Coconut Shell":
+            # Half coconut shell, rotating
+            pts_shell = [
+                (cx + 10 * math.cos(rad + math.pi * i / 8), cy + 10 * math.sin(rad + math.pi * i / 8))
+                for i in range(9)
+            ]
+            pygame.draw.polygon(surface, (101, 62, 33), pts_shell)
+            pygame.draw.polygon(surface, (238, 232, 213), pts_shell, 2)
+
+        elif self.item_type == "Durian Branch":
+            # Thorny green branch
+            ex, ey = 12 * math.cos(rad), 12 * math.sin(rad)
+            pygame.draw.line(surface, (86, 112, 34), (cx - ex, cy - ey), (cx + ex, cy + ey), 4)
+            for f in (-0.5, 0.0, 0.5):
+                bx, by = cx + ex * f, cy + ey * f
+                pygame.draw.line(
+                    surface, (154, 178, 46), (bx, by), (bx - ey * 0.4, by + ex * 0.4), 2
+                )
 
         elif self.item_type == "Trash Can":
             # Rotating metallic trash can

@@ -22,27 +22,44 @@ from canopy.config import (
     COL_PANEL_BG,
     COL_PANEL_BORDER,
     COL_PANEL_CARD,
+    COL_RED,
     COL_SIDEBAR_BG,
-    COL_TANKER_BLUE,
+    COL_STAMINA,
     COL_TEXT_LIGHT,
     COL_TEXT_MUTED,
-    COL_WARRIOR_RED,
-    EXP_PER_RANK,
+    EPX_PER_LEVEL,
     GROUND_Y,
     HUD_HEIGHT,
     HUD_Y,
     MAX_ANGLE,
+    MAX_CLIMB_STEPS_PER_TURN,
     MAX_POWER,
+    MAX_SHIELDS_PER_TEAM,
+    MAX_STAMINA,
     MIN_ANGLE,
     MIN_POWER,
+    PROFESSION_COLORS,
+    PROFESSION_LABELS,
+    PROFESSION_PASSIVE_NOTES,
+    PROFESSION_RANGES,
     SIDEBAR_WIDTH,
     SIDEBAR_X,
+    SPECIAL_ATTACKS,
+    STANDARD_ATTACKS,
     TREE_MAX_Y,
     TREE_MIN_Y,
     WINDOW_HEIGHT,
 )
-from canopy.ui import UIButton
-from canopy.units import MonkeyUnit
+from canopy.rules import stamina_spread
+from canopy.ui import (
+    SETUP_CARD_HEIGHT,
+    SETUP_CARD_WIDTH,
+    SETUP_CARD_Y,
+    UIButton,
+    setup_card_rects,
+    setup_card_x,
+)
+from canopy.units import MonkeyUnit, create_monkey
 from canopy.physics import Projectile
 
 
@@ -228,7 +245,11 @@ class RenderMixin:
             pygame.draw.circle(self.screen, ccol, (cx, cy), cr)
 
     def _draw_aim_preview(self) -> None:
-        """Render the live golden dotted parabolic trajectory preview during `PLAYER_TURN`."""
+        """
+        Special-throw aim preview during `PLAYER_TURN`: a golden dashed arc up
+        to the apex + 0.2 s, plus two faint edge arcs for the largest deviation
+        the throw can get (from the stamina left after paying for it).
+        """
         if self.state != "PLAYER_TURN":
             return
         attacker = self.active_player_unit()
@@ -236,24 +257,28 @@ class RenderMixin:
             return
         launch_x = attacker.tree_x + 22.0
         launch_y = attacker.tree_y - 8.0
-        pts = Projectile.sample_preview_points(
-            launch_x,
-            launch_y,
-            self.aim_angle,
-            self.aim_power,
-            direction_x=1,
-            num_dots=22,
-            step_dt=0.065,
+
+        ang_dev, pwr_dev = stamina_spread(attacker.special_release_stamina())
+        edges = (
+            (self.aim_angle - ang_dev, self.aim_power * (1.0 - pwr_dev / 100.0)),
+            (self.aim_angle + ang_dev, self.aim_power * (1.0 + pwr_dev / 100.0)),
         )
-        total = max(1, len(pts))
-        for idx, (px, py) in enumerate(pts):
-            fade = 1.0 - 0.62 * (idx / total)
-            alpha = int(235 * fade)
-            r = 4 if idx % 2 == 0 else 3
-            dot_surf = pygame.Surface((r * 2 + 4, r * 2 + 4), pygame.SRCALPHA)
-            pygame.draw.circle(dot_surf, (255, 214, 46, alpha), (r + 2, r + 2), r)
-            pygame.draw.circle(dot_surf, (255, 250, 200, alpha), (r + 2, r + 2), max(1, r - 2))
-            self.screen.blit(dot_surf, (int(px) - r - 2, int(py) - r - 2))
+        overlay = pygame.Surface((ARENA_WIDTH, ARENA_HEIGHT), pygame.SRCALPHA)
+        for edge_angle, edge_power in edges:
+            pts = Projectile.sample_preview_arc(
+                launch_x, launch_y, edge_angle, edge_power, direction_x=1
+            )
+            if len(pts) >= 2:
+                pygame.draw.lines(overlay, (255, 236, 160, 70), False, pts, 2)
+        self.screen.blit(overlay, (0, 0))
+
+        pts = Projectile.sample_preview_arc(
+            launch_x, launch_y, self.aim_angle, self.aim_power, direction_x=1, step_dt=0.025
+        )
+        for idx in range(0, len(pts) - 1, 2):  # every other segment -> dashed line
+            pygame.draw.line(self.screen, (255, 214, 46), pts[idx], pts[idx + 1], 3)
+        if pts:
+            pygame.draw.circle(self.screen, (255, 250, 200), (int(pts[-1][0]), int(pts[-1][1])), 3)
 
     def _draw_units(self) -> None:
         """Render all living Player and AI monkeys with selection rings, shields, and HUD bars."""
@@ -279,8 +304,9 @@ class RenderMixin:
         is_active_attacker: bool,
         is_selected_target: bool,
         scale: float = 1.0,
+        show_hud: bool = True,
     ) -> None:
-        """Render an illustrated tree-climbing monkey, headband, shield dome, and stat bars."""
+        """Render an illustrated monkey, profession headband, shield dome, stat bars and status icons."""
         cx = int(unit.tree_x)
         cy = int(unit.tree_y + 2.0 * math.sin(self.anim_time * 3.2 + unit.tree_x))
         facing = 1 if unit.is_player else -1
@@ -336,82 +362,49 @@ class RenderMixin:
 
         # Ears & head
         head_y = cy - int(12 * scale)
-        pygame.draw.circle(
-            self.screen, fur_dark, (cx - int(12 * scale), head_y), int(6 * scale)
-        )
-        pygame.draw.circle(
-            self.screen, skin_tan, (cx - int(12 * scale), head_y), int(3 * scale)
-        )
-        pygame.draw.circle(
-            self.screen, fur_dark, (cx + int(12 * scale), head_y), int(6 * scale)
-        )
-        pygame.draw.circle(
-            self.screen, skin_tan, (cx + int(12 * scale), head_y), int(3 * scale)
-        )
+        for ex in (-12, 12):
+            pygame.draw.circle(self.screen, fur_dark, (cx + int(ex * scale), head_y), int(6 * scale))
+            pygame.draw.circle(self.screen, skin_tan, (cx + int(ex * scale), head_y), int(3 * scale))
         pygame.draw.circle(self.screen, fur_mid, (cx, head_y), int(13 * scale))
 
         # Face muzzle & eyes
         pygame.draw.ellipse(
             self.screen,
             skin_tan,
-            (
-                cx - int(9 * scale),
-                head_y - int(2 * scale),
-                int(18 * scale),
-                int(13 * scale),
-            ),
+            (cx - int(9 * scale), head_y - int(2 * scale), int(18 * scale), int(13 * scale)),
         )
         eye_x1 = cx + facing * int(2 * scale) - int(3 * scale)
         eye_x2 = cx + facing * int(2 * scale) + int(4 * scale)
         pygame.draw.circle(self.screen, (24, 18, 14), (eye_x1, head_y - 2), 2)
         pygame.draw.circle(self.screen, (24, 18, 14), (eye_x2, head_y - 2), 2)
         pygame.draw.arc(
-            self.screen,
-            (72, 42, 28),
-            (cx - 4, head_y + 2, 8, 5),
-            math.pi,
-            2 * math.pi,
-            2,
+            self.screen, (72, 42, 28), (cx - 4, head_y + 2, 8, 5), math.pi, 2 * math.pi, 2
         )
 
-        # Profession-colored headband (Red = Warrior, Blue = Tanker)
-        band_col = (
-            COL_WARRIOR_RED if unit.profession == "Warrior" else COL_TANKER_BLUE
-        )
+        # Profession-coloured headband with trailing ribbons
+        band_col = PROFESSION_COLORS.get(unit.profession, COL_TEXT_LIGHT)
         pygame.draw.rect(
             self.screen,
             band_col,
             (cx - int(13 * scale), head_y - int(11 * scale), int(26 * scale), int(5 * scale)),
             border_radius=2,
         )
-        # Trailing headband ribbons
         rx = cx - facing * int(13 * scale)
         ry = head_y - int(9 * scale)
         flutter = int(3 * math.sin(self.anim_time * 6.0 + cx))
-        pygame.draw.line(
-            self.screen, band_col, (rx, ry), (rx - facing * 10, ry - 4 + flutter), 3
-        )
-        pygame.draw.line(
-            self.screen, band_col, (rx, ry), (rx - facing * 9, ry + 4 + flutter), 3
-        )
+        pygame.draw.line(self.screen, band_col, (rx, ry), (rx - facing * 10, ry - 4 + flutter), 3)
+        pygame.draw.line(self.screen, band_col, (rx, ry), (rx - facing * 9, ry + 4 + flutter), 3)
 
-        # Translucent Cyan Canopy Shield Dome
+        # Translucent cyan shield dome
         if unit.shield_active:
             dome_r = 36
             dome_surf = pygame.Surface((dome_r * 2 + 8, dome_r * 2 + 8), pygame.SRCALPHA)
             shimmer = int(20 * math.sin(self.anim_time * 6.0))
             pygame.draw.circle(
-                dome_surf,
-                (56, 226, 255, 68 + shimmer),
-                (dome_r + 4, dome_r + 4),
-                dome_r,
+                dome_surf, (56, 226, 255, 68 + shimmer), (dome_r + 4, dome_r + 4), dome_r
             )
             pygame.draw.circle(
-                dome_surf,
-                (165, 248, 255, 215),
-                (dome_r + 4, dome_r + 4),
-                dome_r,
-                3,
+                dome_surf, (165, 248, 255, 215), (dome_r + 4, dome_r + 4), dome_r, 3
             )
             pygame.draw.arc(
                 dome_surf,
@@ -423,28 +416,25 @@ class RenderMixin:
             )
             self.screen.blit(dome_surf, (cx - dome_r - 4, cy - dome_r - 4))
 
-        # Overhead Unit HUD (Rank badge, Name, HP bar, EXP bar)
+        if not show_hud:
+            return
+
+        # Overhead unit HUD: level, name, HP bar, EPX strip, stamina strip
         hud_w = 88
         hud_x = cx - hud_w // 2
-        hud_y = cy - 58
+        hud_y = cy - 60
 
-        # Dark translucent backing plate
-        plate = pygame.Surface((hud_w + 6, 32), pygame.SRCALPHA)
-        pygame.draw.rect(plate, (12, 20, 18, 190), (0, 0, hud_w + 6, 32), border_radius=5)
+        plate = pygame.Surface((hud_w + 6, 36), pygame.SRCALPHA)
+        pygame.draw.rect(plate, (12, 20, 18, 190), (0, 0, hud_w + 6, 36), border_radius=5)
         self.screen.blit(plate, (hud_x - 3, hud_y - 2))
 
-        # Rank pill + Name
-        prof_tag = "W" if unit.profession == "Warrior" else "T"
-        tag_col = (255, 130, 138) if unit.profession == "Warrior" else (130, 186, 255)
-        lbl = self.font_tiny.render(f"R{unit.rank} {unit.name[:8]} [{prof_tag}]", True, tag_col)
+        prof_tag = {"TrashCan": "T", "Coconut": "C", "Durian": "D"}.get(unit.profession, "?")
+        lbl = self.font_tiny.render(f"Lv{unit.level} {unit.name[:7]} [{prof_tag}]", True, band_col)
         self.screen.blit(lbl, (cx - lbl.get_width() // 2, hud_y - 1))
 
-        # HP Bar
         hp_ratio = max(0.0, min(1.0, unit.hp / max(1, unit.max_hp)))
         hp_col = (
-            COL_EMERALD
-            if hp_ratio > 0.5
-            else (COL_AMBER if hp_ratio > 0.25 else COL_WARRIOR_RED)
+            COL_EMERALD if hp_ratio > 0.5 else (COL_AMBER if hp_ratio > 0.25 else COL_RED)
         )
         pygame.draw.rect(self.screen, (40, 48, 46), (hud_x, hud_y + 13, hud_w, 8), border_radius=3)
         if hp_ratio > 0:
@@ -457,16 +447,43 @@ class RenderMixin:
         hp_txt = self.font_tiny.render(f"{unit.hp}", True, COL_TEXT_LIGHT)
         self.screen.blit(hp_txt, (cx - hp_txt.get_width() // 2, hud_y + 11))
 
-        # EXP Progress Strip
-        exp_ratio = max(0.0, min(1.0, unit.exp / EXP_PER_RANK))
-        pygame.draw.rect(self.screen, (32, 30, 48), (hud_x, hud_y + 23, hud_w, 4), border_radius=2)
-        if exp_ratio > 0:
-            pygame.draw.rect(
-                self.screen,
-                COL_GOLD,
-                (hud_x, hud_y + 23, max(2, int(hud_w * exp_ratio)), 4),
-                border_radius=2,
-            )
+        bars = (
+            (unit.epx / EPX_PER_LEVEL, COL_GOLD, hud_y + 23),
+            (unit.stamina / MAX_STAMINA, COL_STAMINA, hud_y + 28),
+        )
+        for ratio, colour, bar_y in bars:
+            ratio = max(0.0, min(1.0, ratio))
+            pygame.draw.rect(self.screen, (32, 30, 48), (hud_x, bar_y, hud_w, 3), border_radius=1)
+            if ratio > 0:
+                pygame.draw.rect(
+                    self.screen, colour, (hud_x, bar_y, max(2, int(hud_w * ratio)), 3), border_radius=1
+                )
+
+        # Status icons with turns left, stacked beside the plate
+        icon_x = hud_x + hud_w + 6
+        for idx, (effect, turns) in enumerate(unit.status_effects()):
+            self._draw_status_icon(effect, turns, icon_x, hud_y + idx * 15)
+
+    def _draw_status_icon(self, effect: str, turns: int, x: int, y: int) -> None:
+        """Draw one status icon (blood drop / stars / slide arrow) and its turns left."""
+        if effect == "Bleed":
+            colour = (239, 68, 68)
+            pygame.draw.circle(self.screen, colour, (x + 5, y + 8), 4)
+            pygame.draw.polygon(self.screen, colour, [(x + 1, y + 7), (x + 9, y + 7), (x + 5, y)])
+        elif effect == "Stun":
+            colour = (253, 224, 71)
+            star = []
+            for i in range(10):
+                r = 6 if i % 2 == 0 else 2.5
+                a = -math.pi / 2 + i * math.pi / 5 + self.anim_time * 2.0
+                star.append((x + 5 + r * math.cos(a), y + 6 + r * math.sin(a)))
+            pygame.draw.polygon(self.screen, colour, star)
+        else:  # Slide
+            colour = (217, 140, 72)
+            pygame.draw.line(self.screen, colour, (x + 5, y), (x + 5, y + 8), 3)
+            pygame.draw.polygon(self.screen, colour, [(x, y + 7), (x + 10, y + 7), (x + 5, y + 12)])
+        num = self.font_tiny.render(str(turns), True, colour)
+        self.screen.blit(num, (x + 12, y))
 
     def _draw_top_arena_banner(self, mouse_pos: Tuple[int, int]) -> None:
         """Render top turn status banner and clickable AI Difficulty HUD selector."""
@@ -479,22 +496,32 @@ class RenderMixin:
 
         if self.state == "PLAYER_TURN":
             unit = self.active_player_unit()
-            uname = f"{unit.name} ({unit.profession})" if unit else "Player"
-            h_bonus = unit.height_bonus() if unit else 0
-            status = f"ROUND {self.round_number} • PLAYER TURN — {uname}  |  Height: +{h_bonus} DMG"
+            if unit is not None:
+                status = (
+                    f"ROUND {self.round_number} • YOUR TURN — {unit.name} ({unit.label})  |  "
+                    f"STA {unit.stamina}  |  Height +{unit.attack_height_bonus()}  |  "
+                    f"Climbs left {self.player_team.climbs_left}"
+                )
+                if unit.stunned:
+                    status += "  |  STUNNED"
+            else:
+                status = f"ROUND {self.round_number} • YOUR TURN"
             border_c = COL_EMERALD
         elif self.state == "PROJECTILE":
             status = f"ROUND {self.round_number} • PROJECTILE IN FLIGHT — Controls Locked"
             border_c = COL_AMBER
         elif self.state == "AI_THINK":
-            status = f"ROUND {self.round_number} • {self.difficulty.upper()} AI CALCULATING..."
-            border_c = COL_WARRIOR_RED
+            status = f"ROUND {self.round_number} • {self.difficulty.upper()} AI THINKING..."
+            border_c = COL_RED
         else:
             status = self.winner_text
             border_c = COL_GOLD
 
         pygame.draw.rect(self.screen, border_c, banner_rect, 2, border_radius=8)
-        txt = self.font_body.render(status, True, COL_TEXT_LIGHT)
+        font = self.font_body
+        txt = font.render(status, True, COL_TEXT_LIGHT)
+        if txt.get_width() > banner_rect.width - 16:
+            txt = self.font_small.render(status, True, COL_TEXT_LIGHT)
         self.screen.blit(
             txt,
             (
@@ -505,15 +532,10 @@ class RenderMixin:
         self.btn_hud_difficulty.draw(self.screen, self.font_small, None, mouse_pos)
 
     def _draw_bottom_hud(self, mouse_pos: Tuple[int, int]) -> None:
-        """Render the 3-card tactical player HUD deck along the bottom of the arena."""
-        pygame.draw.rect(
-            self.screen, COL_PANEL_BG, (0, HUD_Y, ARENA_WIDTH, HUD_HEIGHT)
-        )
-        pygame.draw.line(
-            self.screen, COL_PANEL_BORDER, (0, HUD_Y), (ARENA_WIDTH, HUD_Y), 2
-        )
+        """Render the 3-card player HUD: climb & unit, Special aim, and actions."""
+        pygame.draw.rect(self.screen, COL_PANEL_BG, (0, HUD_Y, ARENA_WIDTH, HUD_HEIGHT))
+        pygame.draw.line(self.screen, COL_PANEL_BORDER, (0, HUD_Y), (ARENA_WIDTH, HUD_Y), 2)
 
-        # Card frames
         c1 = pygame.Rect(12, HUD_Y + 10, 240, HUD_HEIGHT - 20)
         c2 = pygame.Rect(262, HUD_Y + 10, 276, HUD_HEIGHT - 20)
         c3 = pygame.Rect(548, HUD_Y + 10, 370, HUD_HEIGHT - 20)
@@ -524,99 +546,87 @@ class RenderMixin:
         unit = self.active_player_unit()
         target = self.selected_ai_target()
 
-        # --- Card 1: Tree Climbing & Active Monkey Stats ---
-        t1 = self.font_body.render("1. TREE ELEVATION & UNIT", True, COL_GOLD)
-        self.screen.blit(t1, (c1.x + 12, c1.y + 8))
+        # --- Card 1: climbing & active monkey ---
+        t1 = self.font_body.render(
+            f"1. CLIMB ({self.player_team.climbs_left}/{MAX_CLIMB_STEPS_PER_TURN} left) & UNIT",
+            True,
+            COL_GOLD,
+        )
+        self.screen.blit(t1, (c1.x + 12, c1.y + 6))
         if unit is not None:
             stat_line = (
-                f"{unit.name[:8]} R{unit.rank} • A:{unit.atk} D:{unit.defense} • "
-                f"EXP:{unit.exp}/100"
+                f"{unit.name[:8]} Lv{unit.level} • ATK {unit.effective_atk} "
+                f"DEF {unit.defense} • EPX {unit.epx}"
             )
             s_surf = self.font_tiny.render(stat_line, True, COL_TEXT_LIGHT)
-            self.screen.blit(s_surf, (c1.x + 12, c1.y + 33))
+            self.screen.blit(s_surf, (c1.x + 12, c1.y + 30))
 
-            # Elevation Bonus Bar
-            hb = unit.height_bonus()
             elev_pct = (TREE_MAX_Y - unit.tree_y) / max(1.0, TREE_MAX_Y - TREE_MIN_Y)
-            pygame.draw.rect(
-                self.screen, (18, 28, 26), (24, HUD_Y + 112, 216, 16), border_radius=4
+            passive = unit.passive_height_bonus()
+            height_txt = f"Height Bonus +{unit.height_bonus()}" + (
+                f" (+{passive} High Ground)" if passive else ""
             )
-            pygame.draw.rect(
-                self.screen,
-                COL_EMERALD,
-                (24, HUD_Y + 112, max(6, int(216 * elev_pct)), 16),
-                border_radius=4,
+            bars = (
+                (HUD_Y + 106, elev_pct, COL_EMERALD, height_txt),
+                (HUD_Y + 128, unit.stamina / MAX_STAMINA, COL_STAMINA, f"Stamina {unit.stamina}/{MAX_STAMINA}"),
             )
-            eb_txt = self.font_tiny.render(
-                f"Canopy Height Bonus: +{hb} DMG", True, COL_TEXT_LIGHT
-            )
-            self.screen.blit(eb_txt, (132 - eb_txt.get_width() // 2, HUD_Y + 113))
+            for bar_y, ratio, colour, text in bars:
+                pygame.draw.rect(self.screen, (18, 28, 26), (24, bar_y, 216, 16), border_radius=4)
+                pygame.draw.rect(
+                    self.screen,
+                    colour,
+                    (24, bar_y, max(6, int(216 * max(0.0, min(1.0, ratio)))), 16),
+                    border_radius=4,
+                )
+                label = self.font_tiny.render(text, True, COL_TEXT_LIGHT)
+                self.screen.blit(label, (132 - label.get_width() // 2, bar_y + 1))
 
-        self.btn_climb_up.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
-        self.btn_climb_down.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
-        self.btn_next_ally.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
-        self.btn_next_target.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
+        for btn in (self.btn_climb_up, self.btn_climb_down, self.btn_next_ally, self.btn_next_target):
+            btn.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
 
-        # --- Card 2: Parabolic Trajectory Controls ---
-        t2 = self.font_body.render("2. TRAJECTORY AIMING", True, COL_GOLD)
-        self.screen.blit(t2, (c2.x + 12, c2.y + 8))
+        # --- Card 2: Special aim ---
+        t2 = self.font_body.render("2. AIM YOUR SPECIAL", True, COL_GOLD)
+        self.screen.blit(t2, (c2.x + 12, c2.y + 6))
         if unit is not None and target is not None:
-            dist_px = int(abs(target.tree_x - unit.tree_x))
             hint = self.font_small.render(
-                f"Target: {target.name} (HP {target.hp} | DEF {target.defense}) • {dist_px}m",
+                f"Target: {target.name} (HP {target.hp} | DEF {target.defense})",
                 True,
                 COL_TEXT_MUTED,
             )
-            self.screen.blit(hint, (c2.x + 12, c2.y + 30))
+            self.screen.blit(hint, (c2.x + 12, c2.y + 28))
 
-        # Angle bar & readout
-        ang_lbl = self.font_small.render(
-            f"Angle: {self.aim_angle} deg (15-75)", True, COL_TEXT_LIGHT
-        )
+        ang_lbl = self.font_small.render(f"Angle: {self.aim_angle} deg (15-75)", True, COL_TEXT_LIGHT)
         self.screen.blit(ang_lbl, (324, HUD_Y + 54))
         ang_ratio = (self.aim_angle - MIN_ANGLE) / (MAX_ANGLE - MIN_ANGLE)
+        pygame.draw.rect(self.screen, (18, 28, 26), (324, HUD_Y + 78, 152, 16), border_radius=4)
         pygame.draw.rect(
-            self.screen, (18, 28, 26), (324, HUD_Y + 78, 152, 16), border_radius=4
-        )
-        pygame.draw.rect(
-            self.screen,
-            COL_GOLD,
-            (324, HUD_Y + 78, max(6, int(152 * ang_ratio)), 16),
-            border_radius=4,
+            self.screen, COL_GOLD, (324, HUD_Y + 78, max(6, int(152 * ang_ratio)), 16), border_radius=4
         )
 
-        # Power bar & readout
-        pwr_lbl = self.font_small.render(
-            f"Power: {self.aim_power}% (35-100%)", True, COL_TEXT_LIGHT
-        )
+        pwr_lbl = self.font_small.render(f"Power: {self.aim_power}% (35-100%)", True, COL_TEXT_LIGHT)
         self.screen.blit(pwr_lbl, (324, HUD_Y + 116))
         pwr_ratio = (self.aim_power - MIN_POWER) / (MAX_POWER - MIN_POWER)
+        pygame.draw.rect(self.screen, (18, 28, 26), (324, HUD_Y + 140, 152, 16), border_radius=4)
         pygame.draw.rect(
-            self.screen, (18, 28, 26), (324, HUD_Y + 140, 152, 16), border_radius=4
-        )
-        pygame.draw.rect(
-            self.screen,
-            COL_AMBER,
-            (324, HUD_Y + 140, max(6, int(152 * pwr_ratio)), 16),
-            border_radius=4,
+            self.screen, COL_AMBER, (324, HUD_Y + 140, max(6, int(152 * pwr_ratio)), 16), border_radius=4
         )
 
-        tip_lbl = self.font_tiny.render(
-            "Shift: +-5 step | Space: Throw", True, COL_TEXT_MUTED
-        )
+        if unit is not None:
+            ang_dev, pwr_dev = stamina_spread(unit.special_release_stamina())
+            tip = f"Spread +/-{ang_dev:.1f} deg, +/-{pwr_dev:.1f}% • Shift: 5x"
+        else:
+            tip = "Shift: 5x step • Space: repeat last attack"
+        tip_lbl = self.font_tiny.render(tip, True, COL_TEXT_MUTED)
         self.screen.blit(tip_lbl, (c2.centerx - tip_lbl.get_width() // 2, HUD_Y + 174))
 
-        self.btn_angle_dec.draw(self.screen, self.font_small, None, mouse_pos)
-        self.btn_angle_inc.draw(self.screen, self.font_small, None, mouse_pos)
-        self.btn_power_dec.draw(self.screen, self.font_small, None, mouse_pos)
-        self.btn_power_inc.draw(self.screen, self.font_small, None, mouse_pos)
+        for btn in (self.btn_angle_dec, self.btn_angle_inc, self.btn_power_dec, self.btn_power_inc):
+            btn.draw(self.screen, self.font_small, None, mouse_pos)
 
-        # --- Card 3: Throwables & Canopy Shield ---
-        t3 = self.font_body.render("3. THROWABLE ITEMS & SHIELD", True, COL_GOLD)
-        self.screen.blit(t3, (c3.x + 14, c3.y + 8))
-        for btn in self.attack_buttons.values():
+        # --- Card 3: actions ---
+        t3 = self.font_body.render("3. ACTION (ends your turn)", True, COL_GOLD)
+        self.screen.blit(t3, (c3.x + 14, c3.y + 6))
+        for btn in self.action_buttons.values():
             btn.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
-        self.btn_shield.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
 
     def _draw_sidebar(self, mouse_pos: Tuple[int, int]) -> None:
         """Render the right-hand scrollable Battle Event Log sidebar."""
@@ -649,7 +659,7 @@ class RenderMixin:
                 "Logs also saved to battle_event_log.txt", True, COL_TEXT_MUTED
             )
             s3 = self.font_tiny.render(
-                "Shields: 3 per team • Rank up every 100 EXP", True, COL_CYAN_SHIELD
+                "Shields: 3 per team • Level up every 100 EPX", True, COL_CYAN_SHIELD
             )
             self.screen.blit(s1, (summary_rect.x + 10, summary_rect.y + 10))
             self.screen.blit(s2, (summary_rect.x + 10, summary_rect.y + 31))
@@ -658,12 +668,12 @@ class RenderMixin:
             p_alive = len(self.player_team.living_units())
             a_alive = len(self.ai_team.living_units())
             s1 = self.font_small.render(
-                f"Player Alive: {p_alive}  |  Shields: {self.player_team.shields_remaining}/3",
+                f"Player Alive: {p_alive}  |  Shields: {self.player_team.shields_remaining}/{MAX_SHIELDS_PER_TEAM}",
                 True,
                 COL_EMERALD,
             )
             s2 = self.font_small.render(
-                f"AI ({self.difficulty}): {a_alive}  |  Shields: {self.ai_team.shields_remaining}/3",
+                f"AI ({self.difficulty}): {a_alive}  |  Shields: {self.ai_team.shields_remaining}/{MAX_SHIELDS_PER_TEAM}",
                 True,
                 (252, 129, 129),
             )
@@ -763,9 +773,7 @@ class RenderMixin:
         pygame.draw.rect(overlay, (10, 20, 18, 175), (0, 0, ARENA_WIDTH, WINDOW_HEIGHT))
         self.screen.blit(overlay, (0, 0))
 
-        title = self.font_title.render(
-            "CANOPY CLASH: TREE-CLIMBING MONKEY BATTLE", True, COL_GOLD
-        )
+        title = self.font_title.render("CANOPY CLASH: TREE-CLIMBING MONKEY BATTLE", True, COL_GOLD)
         sub = self.font_body.render(
             "CS5001 Turn-Based Battle Game — Configure Mode, Monkey Names & Professions",
             True,
@@ -774,64 +782,59 @@ class RenderMixin:
         self.screen.blit(title, (ARENA_WIDTH // 2 - title.get_width() // 2, 34))
         self.screen.blit(sub, (ARENA_WIDTH // 2 - sub.get_width() // 2, 76))
 
-        # Mode & AI Difficulty toggle row
+        # Mode & AI difficulty toggle row
         m_lbl = self.font_tiny.render("BATTLE MODE:", True, COL_TEXT_MUTED)
         d_lbl = self.font_tiny.render("AI DIFFICULTY (or press 'D'):", True, COL_TEXT_MUTED)
         self.screen.blit(m_lbl, (56, 101))
         self.screen.blit(d_lbl, (456, 101))
-        pygame.draw.line(
-            self.screen, COL_PANEL_BORDER, (432, 106), (432, 164), 1
-        )
+        pygame.draw.line(self.screen, COL_PANEL_BORDER, (432, 106), (432, 164), 1)
 
         self.btn_mode_1v1.selected = self.mode == "1v1"
         self.btn_mode_3v3.selected = self.mode == "3v3"
         self.btn_mode_1v1.draw(self.screen, self.font_body, self.font_tiny, mouse_pos)
         self.btn_mode_3v3.draw(self.screen, self.font_body, self.font_tiny, mouse_pos)
-
         for diff_level, diff_btn in self.difficulty_buttons.items():
             diff_btn.selected = self.difficulty == diff_level
             diff_btn.draw(self.screen, self.font_body, self.font_tiny, mouse_pos)
 
-        # Render 1 or 3 player customization cards
+        # One customisation card per player monkey
         count = 1 if self.mode == "1v1" else 3
-        card_w = 268
-        card_h = 335
-        gap = 22
-        total_w = count * card_w + (count - 1) * gap
-        start_x = (ARENA_WIDTH - total_w) // 2
-        card_y = 185
-
         for i in range(count):
             slot = self.setup_slots[i]
-            cx = start_x + i * (card_w + gap)
-            card_rect = pygame.Rect(cx, card_y, card_w, card_h)
+            cx = setup_card_x(i, count, ARENA_WIDTH)
+            card_rect = pygame.Rect(cx, SETUP_CARD_Y, SETUP_CARD_WIDTH, SETUP_CARD_HEIGHT)
             pygame.draw.rect(self.screen, COL_PANEL_CARD, card_rect, border_radius=12)
             border_c = COL_GOLD if self.active_name_slot == i else COL_PANEL_BORDER
             pygame.draw.rect(self.screen, border_c, card_rect, 2, border_radius=12)
 
             hdr = self.font_body.render(f"PLAYER MONKEY #{i + 1}", True, COL_GOLD)
-            self.screen.blit(hdr, (card_rect.centerx - hdr.get_width() // 2, card_y + 14))
+            self.screen.blit(hdr, (card_rect.centerx - hdr.get_width() // 2, SETUP_CARD_Y + 14))
 
-            # Mini monkey preview with Red/Blue headband
-            preview_unit = MonkeyUnit(
-                name=slot.name or f"Monkey{i + 1}",
-                profession=slot.profession,
-                is_player=True,
-                tree_x=card_rect.centerx,
-                tree_y=card_y + 102,
-            )
+            # Mini monkey preview with the profession headband
             pygame.draw.rect(
                 self.screen,
                 (88, 54, 32),
-                (card_rect.centerx - 9, card_y + 52, 18, 86),
+                (card_rect.centerx - 9, SETUP_CARD_Y + 52, 18, 86),
                 border_radius=4,
             )
-            self._draw_single_monkey(preview_unit, False, False)
+            preview = create_monkey(
+                slot.name or f"Monkey{i + 1}",
+                slot.profession,
+                tree_x=card_rect.centerx,
+                tree_y=SETUP_CARD_Y + 102,
+            )
+            self._draw_single_monkey(preview, False, False, show_hud=False)
+            prof_title = self.font_small.render(
+                PROFESSION_LABELS[slot.profession], True, PROFESSION_COLORS[slot.profession]
+            )
+            self.screen.blit(
+                prof_title, (card_rect.centerx - prof_title.get_width() // 2, SETUP_CARD_Y + 128)
+            )
 
-            # Name Input Box
+            # Name input box
+            name_rect, prof_rects = setup_card_rects(i, count, ARENA_WIDTH)
             n_lbl = self.font_tiny.render("Custom Name (click & type):", True, COL_TEXT_MUTED)
             self.screen.blit(n_lbl, (cx + 18, 336))
-            name_rect = pygame.Rect(cx + 18, 355, card_w - 36, 36)
             focused = self.active_name_slot == i
             pygame.draw.rect(self.screen, (16, 26, 24), name_rect, border_radius=6)
             pygame.draw.rect(
@@ -845,99 +848,134 @@ class RenderMixin:
             ntxt = self.font_body.render(slot.name + cursor, True, COL_TEXT_LIGHT)
             self.screen.blit(ntxt, (name_rect.x + 10, name_rect.y + 8))
 
-            # Profession buttons
+            # Profession buttons (Trash Can / Coconut / Durian)
             p_lbl = self.font_tiny.render("Select Profession:", True, COL_TEXT_MUTED)
             self.screen.blit(p_lbl, (cx + 18, 405))
-            half_w = (card_w - 44) // 2
-            war_btn = UIButton(
-                pygame.Rect(cx + 18, 425, half_w, 42),
-                "Warrior",
-                "A:5-20 D:1-10",
-                bg_color=(96, 32, 38),
-                hover_color=(126, 44, 52),
-                selected=(slot.profession == "Warrior"),
-            )
-            tank_btn = UIButton(
-                pygame.Rect(cx + 26 + half_w, 425, half_w, 42),
-                "Tanker",
-                "A:1-10 D:5-15",
-                bg_color=(30, 58, 108),
-                hover_color=(42, 78, 142),
-                selected=(slot.profession == "Tanker"),
-            )
-            war_btn.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
-            tank_btn.draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
+            for prof, rect in prof_rects.items():
+                atk_lo, atk_hi = PROFESSION_RANGES[prof]["atk"]
+                def_lo, def_hi = PROFESSION_RANGES[prof]["def"]
+                base = PROFESSION_COLORS[prof]
+                UIButton(
+                    rect,
+                    {"TrashCan": "Trash Can", "Coconut": "Coconut", "Durian": "Durian"}[prof],
+                    f"A{atk_lo}-{atk_hi} D{def_lo}-{def_hi}",
+                    bg_color=(base[0] // 3, base[1] // 3, base[2] // 3),
+                    hover_color=(base[0] // 2, base[1] // 2, base[2] // 2),
+                    selected=(slot.profession == prof),
+                ).draw(self.screen, self.font_small, self.font_tiny, mouse_pos)
 
-            band_note = (
-                "Red: +1 ATK/turn + Heavy/High Bonus"
-                if slot.profession == "Warrior"
-                else "Blue: +4 HP (<60) & -20% Hit DMG"
+            special = SPECIAL_ATTACKS[slot.profession]
+            notes = (
+                PROFESSION_PASSIVE_NOTES[slot.profession],
+                f"Special: {special['item']} ({special['effect']}) • "
+                f"Std: {STANDARD_ATTACKS[slot.profession]['name']}",
             )
-            bn_surf = self.font_tiny.render(band_note, True, COL_TEXT_MUTED)
-            self.screen.blit(
-                bn_surf, (card_rect.centerx - bn_surf.get_width() // 2, 482)
-            )
+            for row, note in enumerate(notes):
+                surf = self.font_tiny.render(note, True, COL_TEXT_MUTED)
+                self.screen.blit(surf, (card_rect.centerx - surf.get_width() // 2, 480 + row * 16))
 
-        # Rules & AI info banner
+        # Rules banner
         info_rect = pygame.Rect(28, 542, ARENA_WIDTH - 56, 88)
         pygame.draw.rect(self.screen, (20, 34, 31), info_rect, border_radius=9)
         pygame.draw.rect(self.screen, COL_PANEL_BORDER, info_rect, 1, border_radius=9)
         lines = [
-            "* AI Squad: Relocates to a new canopy tree (x & y) every turn! Toggle Easy / Medium / Hard ('D').",
-            "* Roles: Warrior (+1 ATK/turn, Coconut/Durian/High bonus) | Tanker (+4 HP if <60 HP, -20% hit DMG).",
-            "* EXP & Rank: Attacker EXP=DMG; Target EXP=DEF (+20% if DMG>10, +50% if DMG<=0). 100 EXP -> +2 ATK, +1 DEF.",
+            "* One action per turn: [1] Standard (auto-aim, always hits) | [2] Special (aim it, cooldown,"
+            " side effect) | [3] Defend (halve next hit).",
+            "* Stamina: +15 each turn. Climb up 5/step, max 2 steps per turn. Lower stamina = wider"
+            " Special spread. You start at 70, the AI at 100.",
+            "* EPX & Level: attacker EPX = damage; target EPX = DEF (x1.2 if >10, x1.5 if 0)."
+            " 100 EPX -> Level up: +2 ATK, +1 DEF.",
         ]
         for idx, line in enumerate(lines):
             ls = self.font_tiny.render(line, True, COL_TEXT_LIGHT)
-            self.screen.blit(ls, (info_rect.x + 14, info_rect.y + 13 + idx * 23))
+            if ls.get_width() > info_rect.width - 20:
+                ls = pygame.transform.smoothscale(
+                    ls, (info_rect.width - 20, ls.get_height())
+                )
+            self.screen.blit(ls, (info_rect.x + 10, info_rect.y + 13 + idx * 23))
 
-        self.btn_start_battle.draw(
-            self.screen, self.font_h2, self.font_small, mouse_pos
-        )
+        self.btn_start_battle.draw(self.screen, self.font_h2, self.font_small, mouse_pos)
 
     def _draw_game_over_modal(self, mouse_pos: Tuple[int, int]) -> None:
-        """Render the Victory / Defeat modal overlay."""
+        """Render the Victory / Defeat modal with the match statistics."""
         shade = pygame.Surface((ARENA_WIDTH, ARENA_HEIGHT), pygame.SRCALPHA)
         pygame.draw.rect(shade, (8, 14, 13, 178), (0, 0, ARENA_WIDTH, ARENA_HEIGHT))
         self.screen.blit(shade, (0, 0))
 
-        modal = pygame.Rect(195, 165, 540, 295)
+        modal = pygame.Rect(175, 70, 580, 430)
         pygame.draw.rect(self.screen, COL_PANEL_CARD, modal, border_radius=14)
-        accent = COL_GOLD if self.winner_is_player else COL_WARRIOR_RED
+        accent = COL_GOLD if self.winner_is_player else COL_RED
         pygame.draw.rect(self.screen, accent, modal, 3, border_radius=14)
 
         headline = "VICTORY!" if self.winner_is_player else "DEFEAT!"
         h_surf = self.font_title.render(headline, True, accent)
-        self.screen.blit(h_surf, (modal.centerx - h_surf.get_width() // 2, modal.y + 26))
-
+        self.screen.blit(h_surf, (modal.centerx - h_surf.get_width() // 2, modal.y + 18))
         sub = self.font_body.render(self.winner_text, True, COL_TEXT_LIGHT)
-        self.screen.blit(sub, (modal.centerx - sub.get_width() // 2, modal.y + 74))
+        self.screen.blit(sub, (modal.centerx - sub.get_width() // 2, modal.y + 62))
+        r_surf = self.font_regular.render(
+            f"{self.round_number} Round{'s' if self.round_number != 1 else ''} • "
+            f"Mode: {self.mode.upper()} • AI: {self.difficulty}",
+            True,
+            COL_TEXT_MUTED,
+        )
+        self.screen.blit(r_surf, (modal.centerx - r_surf.get_width() // 2, modal.y + 88))
+
+        # Statistics table: label | Player | AI
+        p_stats, a_stats = self.match_stats["player"], self.match_stats["ai"]
+        rows = [
+            ("Total damage", str(p_stats["damage"]), str(a_stats["damage"])),
+            (
+                "Special hit rate",
+                self._format_hit_rate(p_stats),
+                self._format_hit_rate(a_stats),
+            ),
+            (
+                "Direct / graze / miss",
+                f"{p_stats['direct']} / {p_stats['graze']} / {p_stats['miss']}",
+                f"{a_stats['direct']} / {a_stats['graze']} / {a_stats['miss']}",
+            ),
+            ("Max single hit", str(p_stats["max_hit"]), str(a_stats["max_hit"])),
+            ("Critical hits", str(p_stats["crits"]), str(a_stats["crits"])),
+        ]
+        col_x = (modal.x + 40, modal.x + 300, modal.x + 450)
+        table_y = modal.y + 120
+        for x, text, colour in (
+            (col_x[1], "PLAYER", COL_EMERALD),
+            (col_x[2], "AI", (252, 129, 129)),
+        ):
+            hdr = self.font_small.render(text, True, colour)
+            self.screen.blit(hdr, (x, table_y))
+        pygame.draw.line(
+            self.screen, COL_PANEL_BORDER, (modal.x + 30, table_y + 20), (modal.right - 30, table_y + 20)
+        )
+        for idx, (label, p_val, a_val) in enumerate(rows):
+            y = table_y + 28 + idx * 24
+            for x, text, colour in (
+                (col_x[0], label, COL_TEXT_MUTED),
+                (col_x[1], p_val, COL_TEXT_LIGHT),
+                (col_x[2], a_val, COL_TEXT_LIGHT),
+            ):
+                self.screen.blit(self.font_regular.render(text, True, colour), (x, y))
 
         survivors = (
-            self.player_team.living_units()
-            if self.winner_is_player
-            else self.ai_team.living_units()
+            self.player_team.living_units() if self.winner_is_player else self.ai_team.living_units()
         )
-        surv_names = ", ".join(f"{u.name} (R{u.rank}, {u.hp} HP)" for u in survivors)
-        r_surf = self.font_regular.render(
-            f"Completed in {self.round_number} Rounds • Mode: {self.mode.upper()}",
-            True,
-            COL_TEXT_MUTED,
-        )
-        s_surf = self.font_small.render(
-            f"Survivors: {surv_names or 'None'}", True, COL_EMERALD
-        )
-        self.screen.blit(r_surf, (modal.centerx - r_surf.get_width() // 2, modal.y + 116))
-        self.screen.blit(s_surf, (modal.centerx - s_surf.get_width() // 2, modal.y + 148))
-
+        surv_names = ", ".join(f"{u.name} (Lv{u.level}, {u.hp} HP)" for u in survivors)
+        s_surf = self.font_small.render(f"Survivors: {surv_names or 'None'}", True, COL_EMERALD)
+        self.screen.blit(s_surf, (modal.centerx - s_surf.get_width() // 2, modal.y + 278))
         log_note = self.font_tiny.render(
-            "Full timestamped battle history saved to battle_event_log.txt",
-            True,
-            COL_TEXT_MUTED,
+            "Full timestamped battle history saved to battle_event_log.txt", True, COL_TEXT_MUTED
         )
-        self.screen.blit(
-            log_note, (modal.centerx - log_note.get_width() // 2, modal.y + 184)
-        )
+        self.screen.blit(log_note, (modal.centerx - log_note.get_width() // 2, modal.y + 304))
 
         self.btn_play_again.draw(self.screen, self.font_body, self.font_tiny, mouse_pos)
         self.btn_rematch.draw(self.screen, self.font_body, self.font_tiny, mouse_pos)
+
+    @staticmethod
+    def _format_hit_rate(stats: dict) -> str:
+        """Share of Special throws that hit (direct or graze), e.g. '67% (4/6)'."""
+        thrown = stats["direct"] + stats["graze"] + stats["miss"]
+        if thrown == 0:
+            return "— (0 thrown)"
+        hits = stats["direct"] + stats["graze"]
+        return f"{round(100 * hits / thrown)}% ({hits}/{thrown})"

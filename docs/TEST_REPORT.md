@@ -1,20 +1,19 @@
 # QA & Verification Test Report
 
-**Project:** Canopy Clash: Tree-Climbing Monkey Battle (`canopy_clash.py`)
-**Date:** 2026-11-30
-**Platform Tested:** macOS Darwin (`arm64`), SDL `2.28.4` / `2.32.10`
+**Project:** Canopy Clash: Tree-Climbing Monkey Battle (`canopy/` package, entry point `canopy_clash.py`)
+**Date:** 2026-12-02 (rule set v2: three professions, Standard / Special / Defend)
+**Platforms Tested:** Windows 11 (`x64`, SDL `2.28.4`) for this rule set; macOS Darwin (`arm64`, SDL `2.28.4` / `2.32.10`) for v1.0.0
 
 ---
 
 ## 1. Python & Dependency Compatibility Matrix
 
-Compatibility was determined empirically on installed local interpreters rather than assumed:
-
 | Python Interpreter | Pygame Package | Pytest Version | Result | Notes |
 | :--- | :--- | :--- | :---: | :--- |
-| **Python 3.12.10** | `pygame 2.6.1` | `pytest 8.4.2` | **PASS** | Primary recommended environment; prebuilt wheel installs cleanly via `requirements-dev.txt`. |
-| **Python 3.9.6** | `pygame 2.6.1` | Standard / Headless | **PASS** | Prebuilt `cp39` macOS `arm64` wheel installs and runs cleanly. |
-| **Python 3.14.7** | `pygame-ce 2.5.8` | Headless Smoke | **PASS*** | Source code runs without modification under `pygame-ce`, though upstream `pygame 2.6.1` on PyPI currently provides prebuilt wheels primarily for Python `3.9–3.12` (`3.10` and `3.12` configured in GitHub Actions CI). |
+| **Python 3.12.10** (Windows 11) | `pygame 2.6.1` | `pytest 8.4.2` | **PASS** | Environment used for the current rule set (47 tests). |
+| **Python 3.12.10** (macOS) | `pygame 2.6.1` | `pytest 8.4.2` | **PASS** | v1.0.0; primary recommended environment; prebuilt wheel installs cleanly via `requirements-dev.txt`. |
+| **Python 3.9.6** (macOS) | `pygame 2.6.1` | Standard / Headless | **PASS** | v1.0.0; prebuilt `cp39` macOS `arm64` wheel. |
+| **Python 3.14.7** (macOS) | `pygame-ce 2.5.8` | Headless Smoke | **PASS*** | v1.0.0; runs unmodified under `pygame-ce`; upstream `pygame 2.6.1` ships prebuilt wheels mainly for Python `3.9–3.12` (`3.10` and `3.12` run in GitHub Actions CI). |
 
 ---
 
@@ -27,47 +26,52 @@ SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy python -m pytest -v
 ```
 
 ### Summary
-- **Total Tests Collected:** `27`
-- **Passed:** `27`
+- **Total Tests Collected:** `47`
+- **Passed:** `47`
 - **Failed:** `0`
 - **Skipped:** `0`
-- **Execution Time:** `~1.60s`
-- **Log Isolation:** All test runs route `EventLogger` output to `pytest` `tmp_path` directories; zero log artifacts are left in the working tree.
+- **Stability:** the full suite was run repeatedly with identical results; random rolls in rule code are controlled through injected `rng` objects or monkeypatching.
+- **Static check:** `pyflakes canopy tests` reports no issues.
+- **Log Isolation:** every test routes `EventLogger` output to a `pytest` `tmp_path` directory; no log files are left in the working tree.
 
 ### Module Breakdown
 
 | Test Module | Tests | Mechanics Verified |
 | :--- | :---: | :--- |
-| `tests/test_monkey_unit.py` | `7` | Warrior (`ATK 5–20`, `DEF 1–10`) & Tanker (`ATK 1–10`, `DEF 5–15`) bounds, invalid profession error handling, `climb()` trunk limits (`165..435`), `height_bonus()` (`0..+3`), Warrior `+1 ATK/turn` & heavy/altitude bonuses, Tanker `+4 HP` (`<60 HP`) & `-20%` damage mitigation (`min 1`), multi-rank `while exp >= 100:` promotion loop. |
-| `tests/test_combat.py` | `4` | Standard Attack formula & clamping (`>= 0`), Trash Can (`20`), Coconut (`30`), and Spiky Durian (`40`) damage formulas, direct (`<=38 px`) / graze (`38..95 px`) / miss (`>95 px`) accuracy tiers, defender EXP (`+20%` on `>10` DMG, `+50%` on `<=0` DMG). |
-| `tests/test_team.py` | `3` | Canopy Shield activation, `0` DMG hit absorption, 1-round expiration, `3`-charge per-team cap, immediate `remove_defeated()` elimination when `HP <= 0`. |
-| `tests/test_projectile.py` | `3` | Launch velocity decomposition (`vx`, `vy`), downward gravity, spin angle, 28-point trail cap, direct-hit collision detection, `solve_ballistic_aim` accuracy, `sample_preview_points` bounds, and surface rendering of all 4 projectile types. |
-| `tests/test_ai.py` | `4` | `AI##` regex naming, `Easy` / `Medium` / `Hard` difficulty switching, statistical aim error ordering (`Hard < Medium < Easy`), heavy throwable weight scaling, smart climb heuristics, `HP < 50` shield priority, lowest-HP targeting, and per-turn non-overlapping `tree_x` & `tree_y` relocation. |
-| `tests/test_game_state.py` | `4` | `1v1` and `3v3` match initialization, full turn cycle (`SETUP -> PLAYER_TURN -> PROJECTILE -> AI_THINK -> PROJECTILE -> PLAYER_TURN`), immediate `GAME_OVER` victory & defeat states, Quick Rematch, Return-to-Setup, `EventLogger` timestamp format, `SoundManager` PCM WAV generation, and `FloatingText` lifecycle. |
-| `tests/test_gui.py` | `2` | Setup screen mouse/keyboard name editing (verifying typing `'d'`/`'m'` inside focused name slots does not trigger global hotkeys), profession/mode/difficulty buttons, HUD climb/angle/power clamping, ally/target cycling, mute & scroll controls, button lockout outside `PLAYER_TURN`, and `QUIT` handling. |
+| `tests/test_monkey_unit.py` | `11` | Profession stat ranges and the `MonkeyUnit` → `TrashCanMonkey` / `CoconutMonkey` / `DurianMonkey` hierarchy, Standard/Special numbers, unknown profession error and abstract base class, climbing limits (`165..435`) and dead-unit guard, height bonus table, Iron Skin ×0.8 (min 1), free Coconut climbing, Fury cap (+5), turn start order (stamina → cooldown → bleed → fury → stun), stun / slide / bleed side effects, Special availability (cooldown, stamina), EPX and multi-level-ups. |
+| `tests/test_combat.py` | `7` | Standard formula with profession bonus and the `≥ 0` clamp, Special formula with base damage, accuracy and miss, height + High Ground + Fury in the formula, low-HP critical hit (HP ≤ 30, ×1.5), direct / graze / miss accuracy tiers, stamina spread size and clamped application, round-half-up and defender EPX (×1.2 / ×1 / ×1.5). |
+| `tests/test_team.py` | `5` | Shield halves the next hit (rounded down) and gives +15 stamina, shield expiry, 3-per-team limit and no Defend while stunned, 2-step climb budget per team turn, first team turn without regen, `remove_defeated()` and living-unit queries. |
+| `tests/test_projectile.py` | `4` | Launch velocity, gravity and trail, direct-hit detection and `solve_ballistic_aim`, preview arc ending at the apex + 0.2 s, drawing of all six throwables. |
+| `tests/test_ai.py` | `8` | `AI##` naming, weighted action choice by HP and availability (60/25/15 vs 40/15/45), attacker and target selection, aim error ordering (`Hard < Medium < Easy`), smart climbing, Defend on the lowest-HP AI monkey, attack with climbing in its own tree (no tree jumping), stunned AI limited to Standard. |
+| `tests/test_game_state.py` | `9` | 1v1 / 3v3 setup (stamina 70 vs 100, positions, AI professions), full turn cycle into round 2 with regen, Standard always hitting its target, shield halving and blocking the side effect, unshielded Special effect and a complete miss keeping the shield, cooldown and stamina gates, bleed ending the match at turn start, victory / defeat / rematch / setup, `EventLogger`, `SoundManager` and `FloatingText`. |
+| `tests/test_gui.py` | `3` | Setup screen name editing (typed `d` does not cycle difficulty, 12-character cap), profession / mode / difficulty buttons, HUD climbing with stamina cost and budget, ±1 angle/power steps and clamping, ally/target cycling, mute and log scroll, key `2` Special, lockout outside `PLAYER_TURN`, action button labels and enable states (cooldown, stun, no shields), key `3` Defend. |
 
 ---
 
-## 3. Windowed GUI Acceptance Testing vs. Manual Testing Distinction
+## 3. Headless Match Smoke Runs
 
-To maintain strict QA transparency, headless automated tests, scripted live-window GUI acceptance checks, and human manual playtesting are distinguished below:
+A scripted driver played complete matches through the real `CanopyClashGame.update()` loop (dummy video and audio drivers), with random player actions in 1v1 and 3v3 at all three difficulties. **70 matches** ran to `GAME_OVER` with no exceptions and no stuck states. The screenshots in `docs/screenshots/` were rendered from real game states of this build the same way.
 
-1. **Automated Headless Pytest Suite (`27/27 PASS`)**: Runs in CI and locally using `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy` with no display server required.
-2. **Scripted Live Windowed GUI Acceptance Run (`16/16 PASS`)**: Executed locally against the real macOS `cocoa` SDL2 graphical window (`1280x760`, `headless=False`) and `coreaudio` stereo mixer (`44100 Hz, 16-bit`). Real Pygame `MOUSEBUTTONDOWN`, `KEYDOWN`, and `QUIT` events were posted through `CanopyClashGame` while rendering live frames via `pygame.display.flip()` and saving verified screenshots to `docs/screenshots/`:
-   - [x] Setup screen renders cleanly (`01_setup_screen.png`)
-   - [x] Player names edited via keyboard (`Kong` -> `Wukong`)
-   - [x] Warrior and Tanker professions selected
-   - [x] 1v1 Duel Mode and 3v3 Squad Mode launched (`02_1v1_battle.png`, `03_3v3_squad_battle.png`)
-   - [x] Difficulty switching (`Easy` / `Medium` / `Hard` buttons & `'D'` key) verified
-   - [x] Monkeys climb up and down along tree trunks
-   - [x] Throw angle and power controls update HUD & golden preview arc (`04_trajectory_preview.png`)
-   - [x] Projectile flight & spin animations render across frames (`02_1v1_battle.png`)
-   - [x] All four attack types (`Standard`, `Trash Can`, `Coconut`, `Durian`) executed
-   - [x] Canopy Shield dome renders and absorbs incoming hit (`05_canopy_shield.png`)
-   - [x] AI turns (relocation, climb, shield/attack) complete and transition back to player
-   - [x] Overhead HP and EXP bars update after impacts
-   - [x] Victory and Defeat modal screens render (`06_victory_screen.png`)
-   - [x] Quick Rematch resets match cleanly into Round 1
-   - [x] Sound mute toggle (`M` key & `Audio: ON/OFF` button) verified
-   - [x] `pygame.QUIT` exits with `exit code 0`
-3. **Human Interactive Playtesting**: The original implementation (`tree_climbing_monkey_battle.py`) was previously launched interactively on the desktop across multiple sessions; during this repository packaging workflow, GUI verification was performed via the scripted live-window acceptance harness above rather than unrecorded manual mouse input.
+---
+
+## 4. Balance Check (real game code)
+
+AI-vs-AI simulation on the actual rule code: both sides use the AI's decision logic and the side moving first gets the player's 70-stamina start. Percentages are win rates.
+
+| Difficulty | Avg. rounds | First mover wins | Durian vs Trash Can | Durian vs Coconut |
+| :--- | :---: | :---: | :---: | :---: |
+| **Easy** | `~10.3` | — | `~67–68%` | `~67–68%` |
+| **Medium** | `~9.5` | `~58%` | `~59%` | `~64%` |
+| **Hard** | `~9.1` | — | `~55%` | `~55%` |
+
+- **Hard** lines up with the rulebook simulation (57–58 %).
+- On **Easy** the Durian Monkey is stronger because inaccurate Specials rarely land, so its higher ATK on Standard attacks counts for more.
+- **Durian vs Coconut (~64 % on Medium)** is the main tuning point. The numbers were not changed: the rulebook says to tune after playtesting.
+
+---
+
+## 5. Windowed and Manual Testing
+
+1. **Automated headless suite (`47/47 PASS`)**: runs in CI and locally with no display server.
+2. **Scripted live-window acceptance run (`16/16 PASS`)**: executed for **v1.0.0** on macOS (`cocoa` SDL window, `coreaudio`). It covered the old rule set (Warrior/Tanker, four attack types, AI tree relocation) and has **not** been repeated for the current rule set.
+3. **Human playtesting** of the current rule set is still to do; the balance numbers above are the starting point for it.
