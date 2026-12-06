@@ -80,6 +80,24 @@ MAX_LAUNCH_SPEED: float = 780.0
 DIRECT_HIT_RADIUS: float = 38.0
 SPLASH_HIT_RADIUS: float = 95.0
 
+# Wind (re-rolled at the start of every round)
+# Directions are where the wind blows TOWARD. Unit vectors use screen-x for East
+# (+1 = toward the AI side) and "up" for North. Only the East/West component
+# pushes on projectiles, since every throw travels horizontally across the arena.
+WIND_MAX_STRENGTH: int = 10
+WIND_ACCEL_PER_LEVEL: float = 18.0  # horizontal px/s^2 per strength level
+_DIAG: float = math.sqrt(0.5)
+WIND_DIRECTIONS: dict[str, Tuple[float, float]] = {
+    "N": (0.0, 1.0),
+    "NE": (_DIAG, _DIAG),
+    "E": (1.0, 0.0),
+    "SE": (_DIAG, -_DIAG),
+    "S": (0.0, -1.0),
+    "SW": (-_DIAG, -_DIAG),
+    "W": (-1.0, 0.0),
+    "NW": (-_DIAG, _DIAG),
+}
+
 # Combat & item constants
 MAX_HP: int = 100
 EXP_PER_RANK: int = 100
@@ -109,6 +127,7 @@ DIFFICULTY_PROFILES: dict[str, dict[str, object]] = {
         "weapon_weights": (45, 25, 20, 10),
         "max_climb_steps": 1,
         "smart_climb_prob": 0.40,
+        "wind_compensation": 0.0,
     },
     "Medium": {
         "angle_spread": 2.4,
@@ -116,6 +135,7 @@ DIFFICULTY_PROFILES: dict[str, dict[str, object]] = {
         "weapon_weights": (20, 25, 30, 25),
         "max_climb_steps": 1,
         "smart_climb_prob": 0.82,
+        "wind_compensation": 0.6,
     },
     "Hard": {
         "angle_spread": 0.6,
@@ -123,6 +143,7 @@ DIFFICULTY_PROFILES: dict[str, dict[str, object]] = {
         "weapon_weights": (8, 12, 35, 45),
         "max_climb_steps": 2,
         "smart_climb_prob": 1.00,
+        "wind_compensation": 1.0,
     },
 }
 
@@ -146,6 +167,63 @@ COL_DISABLED_TEXT = (100, 114, 110)
 DEFAULT_LOG_FILENAME: str = os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "battle_event_log.txt"
 )
+
+
+# ---------------------------------------------------------------------------
+# Wind
+# ---------------------------------------------------------------------------
+@dataclass
+class Wind:
+    """
+    Round wind: a compass direction (where it blows TOWARD) and a 0-10 strength.
+
+    `horizontal_accel` is the signed screen-x acceleration (px/s^2) applied to every
+    projectile in flight: positive pushes toward the AI side (East = tailwind for the
+    player), negative pushes back toward the player side (West = headwind for the player).
+    """
+
+    direction: str = "E"
+    strength: int = 0
+
+    @property
+    def is_calm(self) -> bool:
+        return self.strength <= 0
+
+    @property
+    def vector(self) -> Tuple[float, float]:
+        """Unit (east, north) vector of the wind direction."""
+        return WIND_DIRECTIONS.get(self.direction, (0.0, 0.0))
+
+    @property
+    def horizontal_accel(self) -> float:
+        if self.is_calm:
+            return 0.0
+        return self.vector[0] * self.strength * WIND_ACCEL_PER_LEVEL
+
+    def tailwind_for(self, direction_x: int) -> float:
+        """Acceleration along a throw's travel direction (+ helps, - hinders)."""
+        return self.horizontal_accel * float(direction_x)
+
+    def describe(self) -> str:
+        if self.is_calm:
+            return "Calm (no wind)"
+        effect = self.tailwind_for(1)
+        if effect > 0.01:
+            note = "tailwind for your throws"
+        elif effect < -0.01:
+            note = "headwind for your throws"
+        else:
+            note = "crosswind, no push on throws"
+        return f"{self.direction} {self.strength} ({note})"
+
+
+def roll_random_wind(rng: Optional[random.Random] = None) -> Wind:
+    """Pick a random compass direction (8 points) and strength 0..WIND_MAX_STRENGTH."""
+    r = rng if rng is not None else random
+    return Wind(
+        direction=r.choice(list(WIND_DIRECTIONS.keys())),
+        strength=r.randint(0, WIND_MAX_STRENGTH),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -252,10 +330,18 @@ def solve_ballistic_aim(
     target_x: float,
     target_y: float,
     preferred_angle: Optional[float] = None,
+    tailwind_accel: float = 0.0,
 ) -> Tuple[int, int]:
     """
     Compute (angle_deg, power_pct) within allowed bounds to arc a projectile
     from (start_x, start_y) onto (target_x, target_y).
+
+    `tailwind_accel` is the wind's horizontal acceleration along the throw's travel
+    direction (px/s^2; positive = tailwind, negative = headwind). With constant
+    horizontal wind `a` and gravity `g`, hitting (dx, dy) at angle θ requires flight time
+        t^2 = 2 (dx·sinθ + dy·cosθ) / (g·cosθ + a·sinθ)
+    and launch speed v = (½·g·t^2 − dy) / (sinθ·t). With a = 0 this reduces to the
+    classic no-wind solution.
     """
     dx = abs(target_x - start_x)
     dy = target_y - start_y  # positive when target is lower on screen
@@ -273,10 +359,20 @@ def solve_ballistic_aim(
         ang_clamped = max(MIN_ANGLE, min(MAX_ANGLE, ang))
         rad = math.radians(ang_clamped)
         cos_a = math.cos(rad)
+        sin_a = math.sin(rad)
         denom = 2.0 * cos_a * cos_a * (dy + dx * math.tan(rad))
         if denom <= 10.0:
             continue
-        speed = math.sqrt((GRAVITY * dx * dx) / denom)
+        accel_term = GRAVITY * cos_a + tailwind_accel * sin_a
+        if accel_term <= 1.0:
+            continue
+        t_sq = 2.0 * (dx * sin_a + dy * cos_a) / accel_term
+        if t_sq <= 1e-6:
+            continue
+        t_flight = math.sqrt(t_sq)
+        speed = (0.5 * GRAVITY * t_sq - dy) / (sin_a * t_flight)
+        if speed <= 0.0:
+            continue
         power_raw = (speed / MAX_LAUNCH_SPEED) * 100.0
         if MIN_POWER <= power_raw <= MAX_POWER:
             return ang_clamped, int(round(power_raw))
@@ -288,7 +384,9 @@ def solve_ballistic_aim(
 
     # Fallback sweep across all angles if preferred_angle was out of power range
     if preferred_angle is not None:
-        return solve_ballistic_aim(start_x, start_y, target_x, target_y, None)
+        return solve_ballistic_aim(
+            start_x, start_y, target_x, target_y, None, tailwind_accel
+        )
 
     return best_pair
 
@@ -344,10 +442,13 @@ def compute_ai_shot_parameters(
     target_y: float,
     difficulty: str = "Medium",
     rng: Optional[random.Random] = None,
+    tailwind_accel: float = 0.0,
 ) -> Tuple[str, float, float]:
     """
     Select throwable weapon and compute difficulty-scaled `(weapon, angle_deg, power_pct)`.
     Hard aims tightly with heavy throwables; Medium is balanced; Easy has wide variance.
+    The AI reads the wind by difficulty: Hard compensates fully, Medium partially,
+    and Easy ignores it entirely.
     """
     if difficulty not in DIFFICULTY_PROFILES:
         difficulty = "Medium"
@@ -357,7 +458,14 @@ def compute_ai_shot_parameters(
     weights = list(profile["weapon_weights"])  # type: ignore[arg-type]
     weapon = r.choices(population=list(ATTACK_TYPES), weights=weights, k=1)[0]
 
-    exact_angle, exact_power = solve_ballistic_aim(start_x, start_y, target_x, target_y)
+    wind_read = float(profile.get("wind_compensation", 0.0))  # type: ignore[arg-type]
+    exact_angle, exact_power = solve_ballistic_aim(
+        start_x,
+        start_y,
+        target_x,
+        target_y,
+        tailwind_accel=tailwind_accel * wind_read,
+    )
     ang_spread = float(profile["angle_spread"])  # type: ignore[arg-type]
     pwr_spread = float(profile["power_spread"])  # type: ignore[arg-type]
 
@@ -832,6 +940,7 @@ class Projectile:
         attacker: MonkeyUnit,
         intended_target: MonkeyUnit,
         gravity: float = GRAVITY,
+        wind_accel: float = 0.0,
     ) -> None:
         self.x: float = float(x)
         self.y: float = float(y)
@@ -840,6 +949,8 @@ class Projectile:
         self.vx: float = float(direction_x) * speed * math.cos(rad)
         self.vy: float = -speed * math.sin(rad)
         self.gravity: float = gravity
+        # Signed screen-x wind acceleration (+ pushes right/East, - pushes left/West)
+        self.wind_accel: float = float(wind_accel)
         self.spin_angle: float = 0.0
         self.spin_speed: float = float(direction_x) * (
             460.0 if item_type == "Durian" else 340.0
@@ -864,6 +975,7 @@ class Projectile:
             self.x += self.vx * sub_dt
             self.y += self.vy * sub_dt
             self.vy += self.gravity * sub_dt
+            self.vx += self.wind_accel * sub_dt
             self.spin_angle = (self.spin_angle + self.spin_speed * sub_dt) % 360.0
 
             self._trail_accum += sub_dt
@@ -898,8 +1010,14 @@ class Projectile:
         direction_x: int,
         num_dots: int = 24,
         step_dt: float = 0.065,
+        wind_accel: float = 0.0,
     ) -> List[Tuple[float, float]]:
-        """Generate `(x, y)` coordinates for the live golden dotted parabolic aim preview."""
+        """
+        Generate `(x, y)` coordinates for the live golden dotted parabolic aim preview.
+
+        The on-screen preview deliberately passes no wind, so the player has to judge
+        the wind themselves; `wind_accel` exists for internal hit checks.
+        """
         speed = (max(MIN_POWER, min(MAX_POWER, power_pct)) / 100.0) * MAX_LAUNCH_SPEED
         rad = math.radians(max(MIN_ANGLE, min(MAX_ANGLE, angle_deg)))
         vx = float(direction_x) * speed * math.cos(rad)
@@ -909,7 +1027,7 @@ class Projectile:
         px, py = start_x, start_y
         for i in range(1, num_dots + 1):
             t = i * step_dt
-            x = px + vx * t
+            x = px + vx * t + 0.5 * wind_accel * t * t
             y = py + vy * t + 0.5 * GRAVITY * t * t
             if x < 12 or x > ARENA_WIDTH - 12 or y > GROUND_Y:
                 break
@@ -1155,6 +1273,7 @@ class CanopyClashGame:
         self.aim_power: int = 67
         self.last_weapon: str = "Coconut"
         self.round_number: int = 1
+        self.wind: Wind = Wind()
         self.ai_think_timer: float = 0.0
         self.active_projectile: Optional[Projectile] = None
         self.floating_texts: List[FloatingText] = []
@@ -1303,7 +1422,7 @@ class CanopyClashGame:
         }
         # Top Battle HUD Difficulty Toggle Button
         self.btn_hud_difficulty = UIButton(
-            pygame.Rect(766, 10, 148, 38),
+            pygame.Rect(690, 10, 148, 38),
             "AI: Medium [D]",
             bg_color=(58, 52, 26),
             hover_color=(82, 72, 36),
@@ -1421,9 +1540,18 @@ class CanopyClashGame:
                 "info",
             )
 
+        self.roll_round_wind()
         self.apply_team_turn_start_effects(self.player_team)
         self.state = "PLAYER_TURN"
         self._clamp_unit_selections()
+
+    def roll_round_wind(self) -> Wind:
+        """Re-roll the wind for the new round (shared by both teams' throws this round)."""
+        self.wind = roll_random_wind()
+        self.logger.log(
+            f"R{self.round_number} Wind: {self.wind.describe()}", "info"
+        )
+        return self.wind
 
     def apply_team_turn_start_effects(self, team: Team) -> None:
         """Trigger Warrior (+1 ATK) and Tanker (+4 HP if HP < 60) turn-start passives."""
@@ -1561,7 +1689,14 @@ class CanopyClashGame:
         use_power = self.aim_power
         if attack_type == "Standard":
             preview_pts = Projectile.sample_preview_points(
-                launch_x, launch_y, use_angle, use_power, 1, num_dots=32, step_dt=0.06
+                launch_x,
+                launch_y,
+                use_angle,
+                use_power,
+                1,
+                num_dots=32,
+                step_dt=0.06,
+                wind_accel=self.wind.horizontal_accel,
             )
             min_d = min(
                 (math.hypot(px - target.tree_x, py - target.tree_y) for px, py in preview_pts),
@@ -1569,7 +1704,11 @@ class CanopyClashGame:
             )
             if min_d > SPLASH_HIT_RADIUS:
                 use_angle, use_power = solve_ballistic_aim(
-                    launch_x, launch_y, target.tree_x, target.tree_y
+                    launch_x,
+                    launch_y,
+                    target.tree_x,
+                    target.tree_y,
+                    tailwind_accel=self.wind.tailwind_for(1),
                 )
 
         self.sound.play("throw")
@@ -1587,6 +1726,7 @@ class CanopyClashGame:
             item_type=attack_type,
             attacker=attacker,
             intended_target=target,
+            wind_accel=self.wind.horizontal_accel,
         )
         self.state = "PROJECTILE"
 
@@ -1619,6 +1759,7 @@ class CanopyClashGame:
         if self._check_victory_condition():
             return
         self.round_number += 1
+        self.roll_round_wind()
         self.player_team.expire_shields(self.logger)
         self.apply_team_turn_start_effects(self.player_team)
         self._clamp_unit_selections()
@@ -1712,6 +1853,7 @@ class CanopyClashGame:
             target.tree_x,
             target.tree_y,
             difficulty=self.difficulty,
+            tailwind_accel=self.wind.tailwind_for(-1),
         )
 
         self.sound.play("throw")
@@ -1729,6 +1871,7 @@ class CanopyClashGame:
             item_type=weapon,
             attacker=attacker,
             intended_target=target,
+            wind_accel=self.wind.horizontal_accel,
         )
         return "attack"
 
@@ -2636,7 +2779,7 @@ class CanopyClashGame:
 
     def _draw_top_arena_banner(self, mouse_pos: Tuple[int, int]) -> None:
         """Render top turn status banner and clickable AI Difficulty HUD selector."""
-        banner_rect = pygame.Rect(16, 10, 742, 38)
+        banner_rect = pygame.Rect(16, 10, 666, 38)
         banner_surf = pygame.Surface((banner_rect.width, banner_rect.height), pygame.SRCALPHA)
         pygame.draw.rect(
             banner_surf, (14, 24, 22, 208), (0, 0, banner_rect.width, banner_rect.height), border_radius=8
@@ -2669,6 +2812,73 @@ class CanopyClashGame:
             ),
         )
         self.btn_hud_difficulty.draw(self.screen, self.font_small, None, mouse_pos)
+        self._draw_wind_compass()
+
+    def _draw_wind_compass(self) -> None:
+        """Render the mini wind compass in the arena's top-right corner."""
+        panel = pygame.Rect(846, 10, 68, 84)
+        panel_surf = pygame.Surface(panel.size, pygame.SRCALPHA)
+        pygame.draw.rect(
+            panel_surf, (14, 24, 22, 208), (0, 0, panel.width, panel.height), border_radius=8
+        )
+        self.screen.blit(panel_surf, panel.topleft)
+
+        wind = self.wind
+        effect = wind.tailwind_for(1)
+        if wind.is_calm or abs(effect) < 0.01:
+            accent = COL_TEXT_MUTED  # calm or pure N/S crosswind: no push
+        elif effect > 0:
+            accent = COL_EMERALD  # tailwind: player's throws carry farther
+        else:
+            accent = COL_WARRIOR_RED  # headwind: player's throws fall short
+        pygame.draw.rect(self.screen, accent, panel, 2, border_radius=8)
+
+        # Compass dial
+        cx, cy, radius = panel.centerx, panel.y + 32, 23
+        pygame.draw.circle(self.screen, (24, 40, 36), (cx, cy), radius)
+        pygame.draw.circle(self.screen, COL_PANEL_BORDER, (cx, cy), radius, 1)
+        for i in (1, 3, 5, 7):  # diagonal ticks; cardinals get letters
+            a = math.radians(i * 45)
+            inner = radius - 4
+            pygame.draw.line(
+                self.screen,
+                COL_PANEL_BORDER,
+                (cx + inner * math.sin(a), cy - inner * math.cos(a)),
+                (cx + radius * math.sin(a), cy - radius * math.cos(a)),
+                1,
+            )
+        for label, (lx, ly) in (("N", (0, -1)), ("E", (1, 0)), ("S", (0, 1)), ("W", (-1, 0))):
+            col = COL_GOLD if label == "N" else COL_TEXT_MUTED
+            glyph = self.font_tiny.render(label, True, col)
+            gx = cx + lx * (radius - 7) - glyph.get_width() // 2
+            gy = cy + ly * (radius - 7) - glyph.get_height() // 2
+            self.screen.blit(glyph, (gx, gy))
+
+        # Arrow pointing where the wind blows toward (length scales with strength)
+        if wind.is_calm:
+            pygame.draw.circle(self.screen, COL_TEXT_MUTED, (cx, cy), 3)
+        else:
+            ex, ny = wind.vector
+            wobble = math.radians(4.0 * math.sin(self.anim_time * 2.6))
+            dir_x = ex * math.cos(wobble) - ny * math.sin(wobble)
+            dir_y = -(ex * math.sin(wobble) + ny * math.cos(wobble))  # screen y is down
+            length = 8.0 + 11.0 * (wind.strength / WIND_MAX_STRENGTH)
+            tip = (cx + dir_x * length, cy + dir_y * length)
+            tail = (cx - dir_x * length * 0.6, cy - dir_y * length * 0.6)
+            pygame.draw.line(self.screen, accent, tail, tip, 3)
+            perp_x, perp_y = -dir_y, dir_x
+            head = [
+                (tip[0] + dir_x * 4, tip[1] + dir_y * 4),
+                (tip[0] - dir_x * 4 + perp_x * 5, tip[1] - dir_y * 4 + perp_y * 5),
+                (tip[0] - dir_x * 4 - perp_x * 5, tip[1] - dir_y * 4 - perp_y * 5),
+            ]
+            pygame.draw.polygon(self.screen, accent, head)
+            pygame.draw.circle(self.screen, COL_TEXT_LIGHT, (cx, cy), 2)
+
+        # Readout: direction + strength
+        readout = "CALM" if wind.is_calm else f"{wind.direction} {wind.strength}"
+        txt = self.font_small.render(readout, True, accent)
+        self.screen.blit(txt, (cx - txt.get_width() // 2, panel.bottom - txt.get_height() - 5))
 
     def _draw_bottom_hud(self, mouse_pos: Tuple[int, int]) -> None:
         """Render the 3-card tactical player HUD deck along the bottom of the arena."""
