@@ -80,6 +80,10 @@ MAX_LAUNCH_SPEED: float = 780.0
 DIRECT_HIT_RADIUS: float = 38.0
 SPLASH_HIT_RADIUS: float = 95.0
 
+# Hold-to-adjust for the angle keys (Q/E)
+AIM_HOLD_DELAY: float = 0.30     # seconds held before auto-repeat starts
+AIM_HOLD_INTERVAL: float = 0.05  # seconds between repeated steps while held
+
 # Wind (re-rolled at the start of every round)
 # Directions are where the wind blows TOWARD. Unit vectors use screen-x for East
 # (+1 = toward the AI side) and "up" for North. Only the East/West component
@@ -1271,6 +1275,8 @@ class CanopyClashGame:
         self.selected_target_idx: int = 0
         self.aim_angle: int = 45
         self.aim_power: int = 67
+        self.angle_hold_dir: int = 0      # -1 = Q held, +1 = E held, 0 = none
+        self.angle_hold_timer: float = 0.0
         self.last_weapon: str = "Coconut"
         self.round_number: int = 1
         self.wind: Wind = Wind()
@@ -2189,6 +2195,44 @@ class CanopyClashGame:
 
         self.active_name_slot = None
 
+    def _aim_step_size(self) -> int:
+        """Return the aim step: 5 with Shift held, otherwise 2."""
+        return 5 if (pygame.key.get_mods() & pygame.KMOD_SHIFT) else 2
+
+    def adjust_angle(self, direction: int) -> bool:
+        """Nudge the throw angle by one step (-1 = lower, +1 = higher). Returns True if it changed."""
+        old = self.aim_angle
+        self.aim_angle = max(
+            MIN_ANGLE, min(MAX_ANGLE, self.aim_angle + direction * self._aim_step_size())
+        )
+        return self.aim_angle != old
+
+    def _update_angle_hold(self, dt: float) -> None:
+        """
+        Continuous angle adjustment while Q or E is held down.
+        The KEYDOWN handler applies the first step immediately; after AIM_HOLD_DELAY
+        this repeats one step every AIM_HOLD_INTERVAL until the key is released.
+        """
+        held_dir = 0
+        if self.state == "PLAYER_TURN":
+            keys = pygame.key.get_pressed()
+            held_dir = int(keys[pygame.K_e]) - int(keys[pygame.K_q])  # both held = cancel
+
+        if held_dir == 0:
+            self.angle_hold_dir = 0
+            self.angle_hold_timer = 0.0
+            return
+
+        if held_dir != self.angle_hold_dir:  # new hold started (or direction switched)
+            self.angle_hold_dir = held_dir
+            self.angle_hold_timer = AIM_HOLD_DELAY
+            return
+
+        self.angle_hold_timer -= dt
+        while self.angle_hold_timer <= 0.0:
+            self.adjust_angle(held_dir)
+            self.angle_hold_timer += AIM_HOLD_INTERVAL
+
     def _handle_player_turn_keydown(self, event: pygame.event.Event) -> None:
         unit = self.active_player_unit()
         if unit is None:
@@ -2203,9 +2247,9 @@ class CanopyClashGame:
             if unit.climb(1):
                 self.sound.play("climb")
         elif event.key == pygame.K_q:
-            self.aim_angle = max(MIN_ANGLE, self.aim_angle - step)
+            self.adjust_angle(-1)
         elif event.key == pygame.K_e:
-            self.aim_angle = min(MAX_ANGLE, self.aim_angle + step)
+            self.adjust_angle(1)
         elif event.key == pygame.K_LEFT:
             self.aim_power = max(MIN_POWER, self.aim_power - step)
         elif event.key == pygame.K_RIGHT:
@@ -2288,6 +2332,7 @@ class CanopyClashGame:
     def update(self, dt: float) -> None:
         """Advance animations, projectile physics, and AI turn timers."""
         self.anim_time += dt
+        self._update_angle_hold(dt)
 
         # Update unit hit flash timers
         for u in self.player_team.units + self.ai_team.units:
@@ -2978,7 +3023,7 @@ class CanopyClashGame:
         )
 
         tip_lbl = self.font_tiny.render(
-            "Shift: +-5 step | Space: Throw", True, COL_TEXT_MUTED
+            "Hold Q/E | Shift: +-5 | Space: Throw", True, COL_TEXT_MUTED
         )
         self.screen.blit(tip_lbl, (c2.centerx - tip_lbl.get_width() // 2, HUD_Y + 174))
 
